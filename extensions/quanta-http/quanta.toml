@@ -1,0 +1,13 @@
+[extension]
+id = "quanta.http"
+name = "QUANTA HTTP"
+version = "0.1.0"
+author = "QUANTA"
+description = "Asynchronous HTTP/HTTPS requests with a pooled client per node instance. No retries or polling: build those as workflows."
+license = "MIT"
+repository = ""
+quanta = ">=0.1,<0.2"
+entry = "__init__:register"
+python_dependencies = ["httpx>=0.27,<1"]
+requires = {}
+capabilities = ["network"]

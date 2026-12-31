@@ -1340,6 +1340,7 @@ Import only these names from `quanta.sdk`:
 | `Event`, `Meta`, `FileRef` | event value, value metadata, file reference (the `core.file` value) |
 | `ExtensionAPI` | the object passed to `register(api)` |
 | `ActivationContext`, `ExecutionContext`, `SourceContext` | hook contexts (`ExecutionContext` is an alias of `ActivationContext`) |
+| `PortSpec`, `InterfaceError`, `parse_interface` | per-instance (dynamic) interfaces, see section 15 |
 
 Everything else (`quanta.engine`, `quanta.registry`, `quanta.extensions.*`, `quanta.app`, the
 `staged_*` attributes of `ExtensionAPI`, private context attributes) is internal and may

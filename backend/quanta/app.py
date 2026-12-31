@@ -13,6 +13,7 @@ from quanta.graph.model import Workflow
 from quanta.graph.validate import ValidationReport, validate_workflow
 from quanta.registry.nodes import NodeRegistry
 from quanta.runtime.secrets import SecretStore
+from quanta.runtime.trust import TrustStore
 from quanta.types.builtin import register_builtin_types
 from quanta.types.registry import TypeRegistry
 
@@ -37,7 +38,8 @@ class Quanta:
                                            set(disabled or ()) | set(lock["disabled"]),
                                            managed_dir=self.data_dir / "extensions", linked=linked_paths(lock))
         self.secrets = SecretStore(self.data_dir / "secrets.json")
-        self.engine = Engine(self.nodes, self.types, self.secrets)
+        self.trust_store = TrustStore(self.data_dir / "trust.json")
+        self.engine = Engine(self.nodes, self.types, self.secrets, trust=self.trust_store)
         self._package_backend = package_backend
         if package_backend is not None:  # verify dependencies against the environment it manages
             self.extensions.package_versions = package_backend.installed
@@ -56,6 +58,16 @@ class Quanta:
 
     def validate(self, workflow: Workflow) -> ValidationReport:
         return validate_workflow(workflow, self.nodes, self.types)
+
+    def untrusted_code(self, workflow: Workflow) -> list[str]:
+        """Ids of code-executing nodes whose current content is not trusted."""
+        return [i.id for i in self.trust_store.untrusted(workflow, self.nodes)]
+
+    def trust(self, workflow: Workflow, node_ids: list[str] | None = None) -> list[str]:
+        """Trust the current content of the workflow's code nodes (all, or ``node_ids``). Returns the ids."""
+        insts = [i for i in self.trust_store.untrusted(workflow, self.nodes) if node_ids is None or i.id in node_ids]
+        self.trust_store.trust(insts)
+        return [i.id for i in insts]
 
     def stamp_requirements(self, workflow: Workflow) -> None:
         update_requirements(workflow, self.nodes, self.extensions.versions())

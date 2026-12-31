@@ -9,7 +9,7 @@ from pathlib import Path
 
 from quanta import __version__
 from quanta.app import Quanta, default_extension_paths
-from quanta.engine import WorkflowInvalid
+from quanta.engine import UntrustedCode, WorkflowInvalid
 from quanta.graph.io import WorkflowFormatError, load_workflow
 
 
@@ -160,6 +160,14 @@ def cmd_run(args) -> int:
         app.engine.listeners.append(
             lambda e: e["type"] == "node_display" and print(f"[{e['node']}] {e['data'].get('text', e['data'])}",
                                                          file=display_to))
+    untrusted = app.untrusted_code(wf)
+    if untrusted and not args.trust:
+        print(f"error: the workflow contains Python code that has not been trusted (nodes: {', '.join(untrusted)}).\n"
+              "QUANTA does not sandbox code: it runs with your permissions. Review the code, then rerun with\n"
+              "--trust to trust this exact code (editing it later requires trusting it again).", file=sys.stderr)
+        return 3
+    if untrusted:
+        app.trust(wf)
     try:
         res = app.run_sync(wf, targets=args.target or None, fail_fast=args.fail_fast, mode=args.mode,
                            until=args.until, max_activations=args.max_activations,
@@ -167,6 +175,9 @@ def cmd_run(args) -> int:
     except WorkflowInvalid as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    except UntrustedCode as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 3
     except KeyboardInterrupt:
         print("interrupted", file=sys.stderr)
         return 130
@@ -242,6 +253,8 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--target", action="append")
     sp.add_argument("--fail-fast", action="store_true")
     sp.add_argument("--no-side-effects", action="store_true")
+    sp.add_argument("--trust", action="store_true",
+                    help="trust and run the workflow's code nodes (code is not sandboxed; review it first)")
     sp.add_argument("--json", action="store_true")
     sp.add_argument("--verbose", "-v", action="store_true")
     sp.set_defaults(fn=cmd_run)

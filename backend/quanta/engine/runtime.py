@@ -27,6 +27,7 @@ from quanta.graph.validate import ValidationReport, port_kind, resolve_mode, val
 from quanta.registry.nodes import NodeRegistry
 from quanta.runtime.context import ActivationContext, SourceContext
 from quanta.runtime.secrets import SecretStore
+from quanta.runtime.trust import TrustStore
 from quanta.sdk.node import Node, NodeError
 from quanta.types.registry import TypeRegistry
 from quanta.types.values import Event, Meta
@@ -53,6 +54,15 @@ class WorkflowInvalid(Exception):
         self.report = report
         msg = message or "; ".join(f"[{i.code}] {i.message}" for i in report.errors())
         super().__init__(f"workflow is not executable: {msg}")
+
+
+class UntrustedCode(PermissionError):
+    """The workflow contains code-executing nodes whose content has not been trusted."""
+
+    def __init__(self, nodes: list[str]) -> None:
+        self.nodes = nodes
+        super().__init__(f"workflow contains untrusted code in nodes {nodes}; review the code and trust it "
+                         "before running (QUANTA does not sandbox code)")
 
 
 @dataclass
@@ -107,6 +117,7 @@ class RunOptions:
     max_activations: int | None = None
     trace: bool = False
     stats_interval: float = 0.25
+    trust_code: bool = False  # run code-executing nodes even if their content is not trusted
 
 
 @dataclass
@@ -134,9 +145,10 @@ Listener = Callable[[dict], None]
 
 class Engine:
     def __init__(self, nodes: NodeRegistry, types: TypeRegistry, secrets: SecretStore | None = None,
-                 listeners: list[Listener] | None = None) -> None:
+                 listeners: list[Listener] | None = None, trust: TrustStore | None = None) -> None:
         self.nodes, self.types = nodes, types
         self.secrets = secrets or SecretStore()
+        self.trust = trust or TrustStore()
         self.listeners: list[Listener] = list(listeners or [])
 
     def prepare(self, workflow: Workflow, **options: Any) -> "Run":
@@ -223,6 +235,10 @@ class Run:
         else:
             active = set(by_id)
         self.active = [n.id for n in workflow.nodes if n.id in active]
+        if not options.trust_code:
+            untrusted = [i.id for i in engine.trust.untrusted(workflow, engine.nodes) if i.id in active]
+            if untrusted:
+                raise UntrustedCode(untrusted)
         if options.mode in (None, "auto"):
             wf = workflow if options.mode is None else workflow.model_copy(
                 update={"settings": {**workflow.settings, "timing": {"mode": "auto"}}})
@@ -234,7 +250,7 @@ class Run:
         self.rt: dict[str, _NodeRT] = {}
         for order, nid in enumerate(self.active):
             cfg = by_id[nid]
-            cls = engine.nodes.get(cfg.type)
+            cls = engine.nodes.instance_class(cfg)
             assert cls is not None
             if self.mode == "deterministic" and cls.is_source() and cls.time_domain != "virtual" and not cfg.disabled:
                 raise WorkflowInvalid(report, f"'{nid}' is a realtime source and cannot run in deterministic mode")

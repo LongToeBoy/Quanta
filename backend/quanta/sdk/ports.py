@@ -67,7 +67,10 @@ BUSY_POLICIES = ("queue", "drop", "latest", "parallel")
 
 @dataclass(frozen=True)
 class Parameter:
-    """Declarative node configuration. ``control`` is a UI hint (e.g. "slider", "multiline")."""
+    """Declarative node configuration. ``control`` is a UI hint ("slider", "multiline", "code").
+
+    ``language`` names the syntax of a ``control="code"`` text parameter (e.g. "python").
+    """
 
     type: str
     default: Any = None
@@ -79,6 +82,7 @@ class Parameter:
     choices: tuple | None = None
     unit: str | None = None
     control: str | None = None
+    language: str | None = None
     required: bool = False
     runtime_mutable: bool = False
 
@@ -130,4 +134,4 @@ class Parameter:
                 "default": self.default, "description": self.description, "minimum": self.minimum,
                 "maximum": self.maximum, "step": self.step,
                 "choices": list(self.choices) if self.choices else None, "unit": self.unit,
-                "control": self.control, "required": self.required, "runtime_mutable": self.runtime_mutable}
+                "control": self.control, "language": self.language, "required": self.required, "runtime_mutable": self.runtime_mutable}

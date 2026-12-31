@@ -28,6 +28,9 @@ node_modules/
 /extensions/*
 !/extensions/quanta-demo/
 !/extensions/quanta-timing/
+!/extensions/quanta-string/
+!/extensions/quanta-http/
+!/extensions/quanta-code/
 /workflows/*
 !/workflows/demo-arithmetic.json
 !/workflows/demo-barrier-sync.json

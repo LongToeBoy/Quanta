@@ -1,0 +1,13 @@
+[extension]
+id = "quanta.code"
+name = "QUANTA code"
+version = "0.1.0"
+author = "QUANTA"
+description = "Python Code node with a user-defined interface. Code is NOT sandboxed: it runs with the full permissions of the QUANTA process, and imported workflows need explicit trust before they run."
+license = "MIT"
+repository = ""
+quanta = ">=0.1,<0.2"
+entry = "__init__:register"
+python_dependencies = []
+requires = {}
+capabilities = ["code_execution"]

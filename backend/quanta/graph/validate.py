@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+from types import SimpleNamespace
 
+from quanta.graph.issues import Issue
 from quanta.graph.model import Connection, Workflow
 from quanta.registry.nodes import NodeRegistry
 from quanta.sdk.node import Node
@@ -10,16 +12,6 @@ from quanta.sdk.ports import AUTO_POLICIES, BUSY_POLICIES, CONTROL_INPUTS, CONTR
 from quanta.types.registry import TypeRegistry
 
 MODES = ("auto", "deterministic", "realtime")
-
-
-@dataclass
-class Issue:
-    severity: str  # "error" | "warning"
-    code: str
-    message: str
-    node: str | None = None
-    connection: str | None = None
-    port: str | None = None
 
 
 @dataclass
@@ -54,23 +46,34 @@ def port_kind(cls: type[Node], name: str, direction: str) -> str | None:
     return "data" if name in cls.inputs else None
 
 
-def check_connection(source_type: str, source_port: str, target_type: str, target_port: str,
-                     nodes: NodeRegistry, types: TypeRegistry) -> str | None:
-    """Check a single proposed connection between two node definitions. None means OK."""
-    src, dst = nodes.get(source_type), nodes.get(target_type)
-    if src is None or dst is None:
-        return "unknown node definition"
+def check_ports(src: type[Node], source_port: str, dst: type[Node], target_port: str,
+                types: TypeRegistry) -> str | None:
+    """Check a connection between two resolved node classes. None means OK."""
     sk, tk = port_kind(src, source_port, "out"), port_kind(dst, target_port, "in")
     if sk is None:
-        return f"'{source_type}' has no output '{source_port}'"
+        return f"'{src.identifier}' has no output '{source_port}'"
     if tk is None:
-        return f"'{target_type}' has no input '{target_port}'"
+        return f"'{dst.identifier}' has no input '{target_port}'"
     if sk != tk:
         return f"cannot connect a {sk} port to a {tk} port"
     if sk == "event":
         return None
     out, inp = src.outputs[source_port], dst.inputs[target_port]
     return types.check(out.type, inp.type, out.constraints, inp.constraints)
+
+
+def check_connection(source_type: str, source_port: str, target_type: str, target_port: str,
+                     nodes: NodeRegistry, types: TypeRegistry, source_interface: list | None = None,
+                     target_interface: list | None = None) -> str | None:
+    """Check a single proposed connection. Pass the instances' interfaces for dynamic nodes. None means OK."""
+    src, serr = nodes.resolve(SimpleNamespace(type=source_type, interface=source_interface))
+    dst, derr = nodes.resolve(SimpleNamespace(type=target_type, interface=target_interface))
+    if src is None or dst is None:
+        return "unknown node definition"
+    if (serr and source_interface is not None and src.dynamic_interface) or \
+            (derr and target_interface is not None and dst.dynamic_interface):
+        return "invalid interface: " + "; ".join(serr + derr)
+    return check_ports(src, source_port, dst, target_port, types)
 
 
 def find_cycle(node_ids: list[str], edges: list[tuple[str, str]]) -> list[str] | None:
@@ -114,9 +117,9 @@ def connection_kinds(workflow: Workflow, nodes: NodeRegistry) -> dict[str, str |
     out = {}
     for c in workflow.connections:
         s, d = by_id.get(c.source.node), by_id.get(c.target.node)
-        cls = nodes.get(s.type) if s else None
+        cls = nodes.instance_class(s) if s else None
         if cls is None:
-            dcls = nodes.get(d.type) if d else None
+            dcls = nodes.instance_class(d) if d else None
             out[c.key] = port_kind(dcls, c.target.port, "in") if dcls else None
             continue
         out[c.key] = port_kind(cls, c.source.port, "out")
@@ -141,11 +144,19 @@ def validate_workflow(workflow: Workflow, nodes: NodeRegistry, types: TypeRegist
     add = rep.issues.append
 
     seen: set[str] = set()
+    classes: dict[str, type[Node]] = {}
+    resolved: list[tuple] = []  # (instance, class) in order, duplicates included
     for inst in workflow.nodes:
         if inst.id in seen:
             add(Issue("error", "duplicate_node_id", f"duplicate node id '{inst.id}'", node=inst.id))
         seen.add(inst.id)
-        cls = nodes.get(inst.type)
+        cls, ierrs = nodes.resolve(inst)
+        if cls is not None:
+            classes[inst.id] = cls
+            resolved.append((inst, cls))
+            fixed = not cls.dynamic_interface
+            for msg in ierrs:
+                add(Issue("warning" if fixed else "error", "invalid_interface", msg, node=inst.id))
         if cls is None:
             ext = _guess_extension(inst.type, workflow)
             hint = f" (provided by extension '{ext}')" if ext else ""
@@ -195,10 +206,10 @@ def validate_workflow(workflow: Workflow, nodes: NodeRegistry, types: TypeRegist
             add(Issue("error", "dangling_connection", f"connection references unknown node '{missing}'",
                       connection=c.key))
             continue
-        scls, dcls = nodes.get(src.type), nodes.get(dst.type)
+        scls, dcls = classes.get(src.id), classes.get(dst.id)
         if scls is None or dcls is None:
             continue  # placeholder endpoints: keep the connection, cannot check it
-        reason = check_connection(src.type, c.source.port, dst.type, c.target.port, nodes, types)
+        reason = check_ports(scls, c.source.port, dcls, c.target.port, types)
         if reason:
             add(Issue("error", "incompatible_connection", reason, connection=c.key, node=c.target.node,
                       port=c.target.port))
@@ -218,9 +229,8 @@ def validate_workflow(workflow: Workflow, nodes: NodeRegistry, types: TypeRegist
         if not boundary:
             all_edges.append((c.source.node, c.target.node))
 
-    for inst in workflow.nodes:
-        cls = nodes.get(inst.type)
-        if cls is None or inst.disabled:
+    for inst, cls in resolved:
+        if inst.disabled:
             continue
         for name, port in cls.inputs.items():
             if not port.optional and (inst.id, name) not in connected_inputs:

@@ -76,7 +76,7 @@ def test_documented_sdk_surface_matches_quanta_sdk():
     section = DOC.read_text(encoding="utf-8").split("## 14. SDK surface and stability", 1)[1]
     names = set()
     for row in re.findall(r"^\| (`.+?) \|", section, re.M):
-        names.update(re.findall(r"`([A-Za-z]+)`", row))
+        names.update(re.findall(r"`([A-Za-z_]+)`", row))
     assert names == set(quanta.sdk.__all__)
     assert quanta.sdk.ExecutionContext is quanta.sdk.ActivationContext
 

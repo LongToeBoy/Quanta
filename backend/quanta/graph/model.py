@@ -28,6 +28,10 @@ class NodeInstance(_Open):
     parameters: dict[str, Any] = Field(default_factory=dict)
     disabled: bool = False
     timing: dict[str, Any] = Field(default_factory=dict)  # auto, busy, queue_size, max_parallel
+    # Per-instance ports for nodes with a dynamic interface (see quanta.sdk.interface). None = class default.
+    interface: list[dict[str, Any]] | None = None
+    # For core.subgraph instances: the key of the definition in Workflow.subgraphs.
+    subgraph: str | None = None
 
 
 class PortRef(_Open):
@@ -49,6 +53,36 @@ class Requirements(_Open):
     extensions: dict[str, str] = Field(default_factory=dict)
 
 
+class SubgraphDef(_Open):
+    """A subgraph (composite node) definition. Its graph talks to the outside through
+    core.group_input / core.group_output nodes whose ports are the definition's interface."""
+
+    id: str = ""
+    name: str = "Subgraph"
+    description: str = ""
+    category: str = "Subgraphs"
+    version: str = "1.0.0"
+    interface: list[dict[str, Any]] = Field(default_factory=list)
+    # Exposed parameters: {"name", "node", "parameter", "display_name"?, "description"?}
+    parameters: list[dict[str, Any]] = Field(default_factory=list)
+    nodes: list[NodeInstance] = Field(default_factory=list)
+    connections: list[Connection] = Field(default_factory=list)
+    requirements: Requirements = Field(default_factory=Requirements)
+    ui: dict[str, Any] = Field(default_factory=dict)
+    # Where a reusable composite was copied from: {"composite": id, "version": v}
+    source: dict[str, Any] | None = None
+
+    def node(self, node_id: str) -> NodeInstance | None:
+        return next((n for n in self.nodes if n.id == node_id), None)
+
+
+def _drop_null_fields(nodes: list[dict]) -> None:
+    for n in nodes:
+        for key in ("interface", "subgraph"):
+            if n.get(key) is None:
+                n.pop(key, None)
+
+
 class Workflow(_Open):
     format: Literal["quanta.workflow"] = FORMAT
     schema_version: int = SCHEMA_VERSION
@@ -60,10 +94,16 @@ class Workflow(_Open):
     nodes: list[NodeInstance] = Field(default_factory=list)
     connections: list[Connection] = Field(default_factory=list)
     ui: dict[str, Any] = Field(default_factory=dict)
-    subgraphs: dict[str, Any] = Field(default_factory=dict)
+    subgraphs: dict[str, SubgraphDef] = Field(default_factory=dict)
 
     def node(self, node_id: str) -> NodeInstance | None:
         return next((n for n in self.nodes if n.id == node_id), None)
 
     def to_dict(self) -> dict:
-        return self.model_dump(mode="json", exclude_none=False)
+        data = self.model_dump(mode="json", exclude_none=False)
+        _drop_null_fields(data["nodes"])
+        for d in data["subgraphs"].values():
+            _drop_null_fields(d["nodes"])
+            if d.get("source") is None:
+                d.pop("source", None)
+        return data

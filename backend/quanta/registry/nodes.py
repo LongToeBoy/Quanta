@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from quanta.sdk.interface import InterfaceError, parse_interface
 from quanta.sdk.node import Node
 from quanta.types.registry import TypeRegistry
 
@@ -50,6 +51,30 @@ class NodeRegistry:
     def get(self, identifier: str) -> type[Node] | None:
         e = self._entries.get(identifier)
         return e.cls if e else None
+
+    def resolve(self, inst) -> tuple[type[Node] | None, list[str]]:
+        """The class for a workflow node instance (specialized when it carries an interface).
+
+        Returns (class or None when the type is not installed, interface errors).
+        """
+        cls = self.get(inst.type)
+        if cls is None:
+            return None, []
+        raw = getattr(inst, "interface", None)
+        if raw is None:
+            return cls, []
+        if not cls.dynamic_interface:
+            return cls, [f"'{inst.type}' has a fixed interface; the saved interface is ignored"]
+        ports, errs = parse_interface(raw, cls.dynamic_interface, lambda t: t in self.types)
+        if errs:
+            return cls, errs
+        try:
+            return cls.specialize(ports), []
+        except InterfaceError as exc:
+            return cls, [str(exc)]
+
+    def instance_class(self, inst) -> type[Node] | None:
+        return self.resolve(inst)[0]
 
     def owner(self, identifier: str) -> str | None:
         e = self._entries.get(identifier)

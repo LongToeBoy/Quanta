@@ -19,11 +19,13 @@ from pydantic import BaseModel, Field
 
 from quanta import __version__
 from quanta.app import Quanta
-from quanta.engine import Run, RunFinished, WorkflowInvalid
+from quanta.engine import Run, RunFinished, UntrustedCode, WorkflowInvalid
 from quanta.extensions.service import ApprovalRequired, ExtensionServiceError
 from quanta.extensions.sources import looks_like_git
 from quanta.graph.io import WorkflowFormatError, load_workflow, save_workflow, workflow_from_dict
+from quanta.graph.interface import apply_interface
 from quanta.graph.validate import check_connection
+from quanta.sdk.interface import InterfaceError, parse_interface
 
 log = logging.getLogger("quanta.server")
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_\-]{0,99}$")
@@ -42,6 +44,24 @@ class ConnectionCheck(BaseModel):
     source_port: str
     target_type: str
     target_port: str
+    source_interface: list | None = None  # instance interfaces of dynamic nodes
+    target_interface: list | None = None
+
+
+class InterfaceRequest(BaseModel):
+    workflow: dict
+    node: str
+    interface: list
+    on_conflict: str = "reject"
+
+
+class TemplateRequest(BaseModel):
+    interface: list | None = None
+
+
+class TrustRequest(BaseModel):
+    workflow: dict
+    nodes: list[str] | None = None
 
 
 class RunRequest(BaseModel):
@@ -301,8 +321,44 @@ def create_app(quanta: Quanta, workflows_dir: Path, static_dir: Path | None = No
     @app.post("/api/check-connection")
     def check(body: ConnectionCheck):
         reason = check_connection(body.source_type, body.source_port, body.target_type, body.target_port,
-                                  quanta.nodes, quanta.types)
+                                  quanta.nodes, quanta.types, body.source_interface, body.target_interface)
         return {"ok": reason is None, "reason": reason}
+
+    @app.post("/api/interface")
+    def edit_interface(body: InterfaceRequest):
+        w = parse(body.workflow)
+        if any(r.result is None and r.run.workflow.id == w.id for r in runs.values()):
+            raise HTTPException(409, "stop the running workflow before changing node interfaces")
+        try:
+            change = apply_interface(w, body.node, body.interface, quanta.nodes, quanta.types, body.on_conflict)
+        except (InterfaceError, ValueError) as exc:
+            raise HTTPException(400, str(exc)) from None
+        return change.to_dict()
+
+    @app.post("/api/nodes/{type_id}/template")
+    def node_template(type_id: str, body: TemplateRequest):
+        cls = quanta.nodes.get(type_id)
+        if cls is None:
+            raise HTTPException(404, f"unknown node type '{type_id}'")
+        raw = body.interface
+        if raw is None:
+            from quanta.sdk.interface import default_interface
+            raw = default_interface(cls)
+        ports, errs = parse_interface(raw, cls.dynamic_interface or None, lambda t: t in quanta.types)
+        if errs:
+            raise HTTPException(400, "; ".join(errs))
+        return {"parameters": cls.template(ports)}
+
+    @app.post("/api/trust/check")
+    def trust_check(body: dict):
+        w = parse(body)
+        ids = set(quanta.untrusted_code(w))
+        return {"untrusted": [{"id": n.id, "type": n.type, "title": n.title, "parameters": n.parameters,
+                               "interface": n.interface} for n in w.nodes if n.id in ids]}
+
+    @app.post("/api/trust")
+    def trust(body: TrustRequest):
+        return {"trusted": quanta.trust(parse(body.workflow), body.nodes)}
 
     async def drive(rec: _RunRecord) -> None:
         try:
@@ -326,6 +382,8 @@ def create_app(quanta: Quanta, workflows_dir: Path, static_dir: Path | None = No
             run = quanta.prepare(w, **body.options)
         except WorkflowInvalid as exc:
             return JSONResponse({"detail": str(exc), "validation": exc.report.to_dict()}, status_code=422)
+        except UntrustedCode as exc:
+            return JSONResponse({"detail": str(exc), "untrusted": exc.nodes}, status_code=403)
         except (ValueError, TypeError) as exc:
             raise HTTPException(400, str(exc)) from None
         rec = _RunRecord(run)

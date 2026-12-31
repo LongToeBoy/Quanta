@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from typing import Any, ClassVar, Mapping
 
+from quanta.sdk.interface import CATEGORIES, InterfaceError, PortSpec, default_interface, interface_key
 from quanta.sdk.ports import (AUTO_POLICIES, CONTROL_INPUTS, CONTROL_OUTPUTS, EventInput, EventOutput, Input,
                               Output, Parameter, ParameterError)
 
@@ -42,6 +43,14 @@ class Node:
     time_domain: ClassVar[str] = "realtime"  # sources only: "virtual" or "realtime"
     run_in_thread: ClassVar[bool] = True
     resources: ClassVar[dict[str, Any]] = {}
+    # Port categories an instance may redefine, e.g. {"inputs": True, "outputs": True}.
+    # For those categories the class-declared ports are only the default interface.
+    dynamic_interface: ClassVar[dict[str, bool]] = {}
+    # Runs user-supplied code: workflows using it need explicit trust before they execute.
+    executes_code: ClassVar[bool] = False
+    # Set on classes produced by specialize(): the registered class and the instance ports.
+    base_definition: ClassVar[type | None] = None
+    interface_ports: ClassVar[tuple[PortSpec, ...]] = ()
 
     def __init__(self, parameters: Mapping[str, Any] | None = None, *, instance_id: str | None = None) -> None:
         self.instance_id = instance_id
@@ -71,6 +80,46 @@ class Node:
     @classmethod
     def is_source(cls) -> bool:
         return cls.generate is not Node.generate
+
+    # ----- dynamic interfaces -----
+    @classmethod
+    def specialize(cls, ports: list[PortSpec]) -> type["Node"]:
+        """A subclass whose dynamic port categories hold ``ports`` (cached per interface)."""
+        base = cls.base_definition or cls
+        cache = base.__dict__.get("_specializations")
+        if cache is None:
+            cache = {}
+            setattr(base, "_specializations", cache)
+        key = interface_key(ports)
+        hit = cache.get(key)
+        if hit is not None:
+            return hit
+        allowed = base.dynamic_interface or {}
+        decl: dict[str, dict] = {c: ({} if allowed.get(c) else dict(getattr(base, c))) for c in CATEGORIES}
+        for p in ports:
+            if not allowed.get(p.category):
+                raise InterfaceError(f"'{base.identifier}' does not allow dynamic {p.category.replace('_', ' ')}")
+            decl[p.category][p.name] = p.declaration()
+        for a, b in (("inputs", "event_inputs"), ("outputs", "event_outputs")):
+            clash = set(decl[a]) & set(decl[b])
+            if clash:
+                raise InterfaceError(f"port name(s) {sorted(clash)} used for both data and events")
+        sub = type(base.__name__, (base,), {**decl, "base_definition": base, "interface_ports": tuple(ports),
+                                             "__module__": base.__module__, "__qualname__": base.__qualname__,
+                                             "__doc__": base.__doc__})
+        if len(cache) > 512:
+            cache.clear()
+        cache[key] = sub
+        return sub
+
+    @classmethod
+    def template(cls, ports: list[PortSpec]) -> dict[str, Any] | None:
+        """Optional: parameter values (e.g. starter code) matching an interface. None = no template."""
+        return None
+
+    @classmethod
+    def has_template(cls) -> bool:
+        return (cls.base_definition or cls).template.__func__ is not Node.template.__func__
 
     # ----- parameters -----
     @classmethod
@@ -117,6 +166,9 @@ class Node:
         for a, b in ((cls.inputs, cls.event_inputs), (cls.outputs, cls.event_outputs)):
             for name in set(a) & set(b):
                 errs.append(f"port name '{name}' is used for both data and events")
+        for cat in cls.dynamic_interface or {}:
+            if cat not in CATEGORIES:
+                errs.append(f"dynamic_interface key '{cat}' must be one of {list(CATEGORIES)}")
         for name, p in cls.parameters.items():
             if not isinstance(p, Parameter):
                 errs.append(f"parameter '{name}' must be a Parameter")
@@ -140,6 +192,10 @@ class Node:
             "flags": {"stateful": cls.stateful, "deterministic": cls.deterministic, "cacheable": cls.cacheable,
                       "side_effects": cls.side_effects, "state_boundary": cls.state_boundary,
                       "concurrent_safe": cls.concurrent_safe, "source": cls.is_source(),
-                      "time_domain": cls.time_domain if cls.is_source() else None, "auto": cls.auto},
+                      "time_domain": cls.time_domain if cls.is_source() else None, "auto": cls.auto,
+                      "executes_code": cls.executes_code},
+            "has_template": cls.has_template(),
+            "dynamic_interface": {c: bool((cls.dynamic_interface or {}).get(c)) for c in CATEGORIES},
+            "default_interface": default_interface(cls) if cls.dynamic_interface else None,
             "resources": dict(cls.resources),
         }
