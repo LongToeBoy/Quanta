@@ -1,0 +1,22 @@
+{
+  "format": "quanta.workflow",
+  "schema_version": 1,
+  "id": "demo-arithmetic",
+  "name": "Demo: (2 + 3) * 4",
+  "requirements": {"extensions": {"quanta.demo": "0.1.0"}},
+  "nodes": [
+    {"id": "two",   "type": "quanta.demo.constant", "version": "1.0.0", "position": {"x": 0, "y": 0},   "parameters": {"value": 2.0}},
+    {"id": "three", "type": "quanta.demo.constant", "version": "1.0.0", "position": {"x": 0, "y": 120}, "parameters": {"value": 3.0}},
+    {"id": "four",  "type": "quanta.demo.constant", "version": "1.0.0", "position": {"x": 0, "y": 240}, "parameters": {"value": 4.0}},
+    {"id": "sum",   "type": "quanta.demo.add",      "version": "1.0.0", "position": {"x": 260, "y": 60}},
+    {"id": "prod",  "type": "quanta.demo.multiply", "version": "1.0.0", "position": {"x": 520, "y": 140}},
+    {"id": "show",  "type": "quanta.demo.display",  "version": "1.0.0", "position": {"x": 780, "y": 140}, "parameters": {"label": "result"}}
+  ],
+  "connections": [
+    {"id": "c1", "source": {"node": "two",   "port": "value"},  "target": {"node": "sum",  "port": "a"}},
+    {"id": "c2", "source": {"node": "three", "port": "value"},  "target": {"node": "sum",  "port": "b"}},
+    {"id": "c3", "source": {"node": "sum",   "port": "result"}, "target": {"node": "prod", "port": "a"}},
+    {"id": "c4", "source": {"node": "four",  "port": "value"},  "target": {"node": "prod", "port": "b"}},
+    {"id": "c5", "source": {"node": "prod",  "port": "result"}, "target": {"node": "show", "port": "value"}}
+  ]
+}

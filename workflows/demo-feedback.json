@@ -1,0 +1,20 @@
+{
+  "format": "quanta.workflow",
+  "schema_version": 1,
+  "id": "demo-feedback",
+  "name": "Demo: accumulator via a feedback loop",
+  "description": "acc[t] = acc[t-1] + 1.5. The Delay node is the state boundary that makes the cycle legal.",
+  "requirements": {"extensions": {"quanta.demo": "0.1.0"}},
+  "nodes": [
+    {"id": "inc",   "type": "quanta.demo.constant", "version": "1.0.0", "position": {"x": 0, "y": 0},   "parameters": {"value": 1.5}},
+    {"id": "acc",   "type": "quanta.demo.add",      "version": "1.0.0", "position": {"x": 260, "y": 40}},
+    {"id": "prev",  "type": "quanta.demo.delay",    "version": "1.0.0", "position": {"x": 260, "y": 220}, "parameters": {"initial": 0.0}},
+    {"id": "show",  "type": "quanta.demo.display",  "version": "1.0.0", "position": {"x": 520, "y": 40}, "parameters": {"label": "acc"}}
+  ],
+  "connections": [
+    {"id": "c1", "source": {"node": "inc",  "port": "value"},  "target": {"node": "acc",  "port": "a"}},
+    {"id": "c2", "source": {"node": "prev", "port": "value"},  "target": {"node": "acc",  "port": "b"}},
+    {"id": "c3", "source": {"node": "acc",  "port": "result"}, "target": {"node": "prev", "port": "value"}},
+    {"id": "c4", "source": {"node": "acc",  "port": "result"}, "target": {"node": "show", "port": "value"}}
+  ]
+}

@@ -1,0 +1,149 @@
+from __future__ import annotations
+
+import asyncio
+
+from quanta.sdk import Event, Input, Node, NodeError, Output, Parameter
+
+
+class Constant(Node):
+    """Emits a configured float."""
+    identifier = "quanta.demo.constant"
+    display_name = "Constant"
+    category = "Demo/Values"
+    outputs = {"value": Output("core.float")}
+    parameters = {"value": Parameter("float", default=0.0, runtime_mutable=True)}
+    run_in_thread = False
+
+    def process(self, inputs, context):
+        return {"value": self.parameters["value"]}
+
+
+class Add(Node):
+    """(a + b) * scale."""
+    identifier = "quanta.demo.add"
+    display_name = "Add"
+    category = "Demo/Math"
+    inputs = {"a": Input("core.float"), "b": Input("core.float")}
+    outputs = {"result": Output("core.float")}
+    parameters = {"scale": Parameter("float", default=1.0)}
+    run_in_thread = False
+
+    def process(self, inputs, context):
+        return {"result": (inputs["a"] + inputs["b"]) * self.parameters["scale"]}
+
+
+class Multiply(Node):
+    """a * b."""
+    identifier = "quanta.demo.multiply"
+    display_name = "Multiply"
+    category = "Demo/Math"
+    inputs = {"a": Input("core.float"), "b": Input("core.float")}
+    outputs = {"result": Output("core.float")}
+    run_in_thread = False
+
+    def process(self, inputs, context):
+        return {"result": inputs["a"] * inputs["b"]}
+
+
+class ToFloat(Node):
+    """Explicit integer to float conversion."""
+    identifier = "quanta.demo.to_float"
+    display_name = "Int to Float"
+    category = "Demo/Convert"
+    inputs = {"value": Input("core.int")}
+    outputs = {"value": Output("core.float")}
+    run_in_thread = False
+
+    def process(self, inputs, context):
+        return {"value": float(inputs["value"])}
+
+
+class Display(Node):
+    """Shows the incoming value in the run log / UI."""
+    identifier = "quanta.demo.display"
+    display_name = "Display"
+    category = "Demo/Output"
+    inputs = {"value": Input("core.any")}
+    parameters = {"label": Parameter("string", default="")}
+    run_in_thread = False
+
+    def process(self, inputs, context):
+        label = self.parameters["label"]
+        text = f"{label}: {inputs['value']!r}" if label else repr(inputs["value"])
+        context.publish("display", {"text": text})
+        return {}
+
+
+class Counter(Node):
+    """Emits start, start+step, ... on successive ticks."""
+    identifier = "quanta.demo.counter"
+    display_name = "Counter"
+    category = "Demo/State"
+    outputs = {"count": Output("core.int")}
+    parameters = {"start": Parameter("int", default=0), "step": Parameter("int", default=1)}
+    stateful = True
+    deterministic = False
+    run_in_thread = False
+
+    def reset(self):
+        self._n = self.parameters["start"]
+
+    def process(self, inputs, context):
+        value = self._n
+        self._n += self.parameters["step"]
+        return {"count": value}
+
+
+class Delay(Node):
+    """One-tick delay. A state boundary, so it may close feedback loops."""
+    identifier = "quanta.demo.delay"
+    display_name = "Delay"
+    category = "Demo/State"
+    inputs = {"value": Input("core.float")}
+    outputs = {"value": Output("core.float")}
+    parameters = {"initial": Parameter("float", default=0.0)}
+    stateful = True
+    state_boundary = True
+    run_in_thread = False
+
+    def reset(self):
+        self._held = self.parameters["initial"]
+
+    def emit(self, context):
+        return {"value": self._held}
+
+    def process(self, inputs, context):
+        self._held = inputs["value"]
+        return {}
+
+
+class Wait(Node):
+    """Asynchronously waits, then emits an event. Useful for concurrency and cancellation tests."""
+    identifier = "quanta.demo.wait"
+    display_name = "Wait"
+    category = "Demo/Time"
+    inputs = {"trigger": Input("core.any", optional=True)}
+    outputs = {"done": Output("core.event")}
+    parameters = {"seconds": Parameter("float", default=0.1, minimum=0.0, unit="s")}
+    deterministic = False
+
+    async def process(self, inputs, context):
+        await asyncio.sleep(self.parameters["seconds"])
+        return {"done": Event("wait.done", payload=inputs.get("trigger"))}
+
+
+class Fail(Node):
+    """Always fails. For error-handling tests."""
+    identifier = "quanta.demo.fail"
+    display_name = "Fail"
+    category = "Demo/Testing"
+    inputs = {"value": Input("core.any", optional=True)}
+    outputs = {"value": Output("core.float")}
+    parameters = {"message": Parameter("string", default="deliberate failure")}
+    run_in_thread = False
+
+    def process(self, inputs, context):
+        raise NodeError(self.parameters["message"])
+
+
+ALL_NODES = [Constant, Add, Multiply, ToFloat, Display, Counter, Delay, Wait, Fail]

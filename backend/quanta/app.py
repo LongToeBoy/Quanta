@@ -1,0 +1,51 @@
+"""Convenience facade wiring registries, extensions and the engine together."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from quanta.engine.finite import Engine, RunResult
+from quanta.extensions.loader import ExtensionManager, ExtensionRecord
+from quanta.graph.io import update_requirements
+from quanta.graph.model import Workflow
+from quanta.graph.validate import ValidationReport, validate_workflow
+from quanta.registry.nodes import NodeRegistry
+from quanta.runtime.secrets import SecretStore
+from quanta.types.builtin import register_builtin_types
+from quanta.types.registry import TypeRegistry
+
+
+def default_extension_paths() -> list[Path]:
+    env = os.environ.get("QUANTA_EXTENSIONS")
+    if env:
+        return [Path(p) for p in env.split(os.pathsep) if p]
+    return [Path.cwd() / "extensions"]
+
+
+class Quanta:
+    def __init__(self, extension_paths: list[Path] | None = None, disabled: set[str] | None = None,
+                 data_dir: Path | None = None) -> None:
+        self.data_dir = Path(data_dir) if data_dir else Path.cwd() / ".quanta"
+        self.types = TypeRegistry()
+        register_builtin_types(self.types)
+        self.nodes = NodeRegistry(self.types)
+        self.extensions = ExtensionManager(self.nodes, self.types,
+                                           extension_paths if extension_paths is not None else default_extension_paths(),
+                                           disabled)
+        self.secrets = SecretStore(self.data_dir / "secrets.json")
+        self.engine = Engine(self.nodes, self.types, self.secrets)
+
+    def load_extensions(self) -> list[ExtensionRecord]:
+        return self.extensions.load_all()
+
+    def validate(self, workflow: Workflow) -> ValidationReport:
+        return validate_workflow(workflow, self.nodes, self.types)
+
+    def stamp_requirements(self, workflow: Workflow) -> None:
+        update_requirements(workflow, self.nodes, self.extensions.versions())
+
+    async def run(self, workflow: Workflow, **options) -> RunResult:
+        return await self.engine.run(workflow, **options)
+
+    def run_sync(self, workflow: Workflow, **options) -> RunResult:
+        return self.engine.run_sync(workflow, **options)
