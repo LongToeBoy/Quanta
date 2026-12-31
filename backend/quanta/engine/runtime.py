@@ -121,6 +121,8 @@ class RunOptions:
     max_activations: int | None = None
     trace: bool = False
     stats_interval: float = 0.25
+    # Upper bound for rate-limited displays (ctx.show(..., rate=hz)); see docs/VISUALIZATION.md.
+    display_max_rate: float = 60.0
     trust_code: bool = False  # run code-executing nodes even if their content is not trusted
 
 
@@ -135,6 +137,8 @@ class RunResult:
     outputs: dict[str, dict[str, Any]]
     trace: list[tuple] = field(default_factory=list)
     reason: str | None = None
+    # Latest ctx.show() per node ({"kind", "data"}), also when no observer was connected.
+    displays: dict[str, dict] = field(default_factory=dict)
 
     def output(self, node: str, port: str) -> Any:
         return self.outputs[node][port]
@@ -346,6 +350,9 @@ class Run:
         self.resources = ResourceScope()
         self.codec = ValueCodec(engine.types)  # ctx.codec: registered serializers, no pickle
         self._stats_dirty: set[str] = set()
+        # ctx.show(..., rate=hz): node -> [last emit (monotonic), pending (kind, data) | None, timer]
+        self._display_slots: dict[str, list] = {}
+        self.displays: dict[str, dict] = {}
         self._executed = False
         self._closed = False
         # deterministic mode
@@ -388,6 +395,64 @@ class Run:
                 listener(event)
             except Exception:
                 log.exception("event listener failed")
+
+    # ----- displays -----
+    @property
+    def observed(self) -> bool:
+        """Whether any observer (a UI, the CLI) receives events of this run."""
+        return bool(self.engine.listeners)
+
+    def _show(self, node_id: str, kind: str, data: Any, rate: float | None) -> None:
+        """ctx.show(): emit now, or with ``rate`` coalesce to the latest display per node and emit
+        at most ``rate`` times per second. ``data`` may be a callable, evaluated only when emitted."""
+        if self._loop is not None and threading.get_ident() != self._loop_thread:
+            if not self._loop.is_closed():
+                self._loop.call_soon_threadsafe(self._show, node_id, kind, data, rate)
+            return
+        if not rate or rate <= 0 or self._loop is None or self._finished:
+            self._emit_display(node_id, kind, data)
+            return
+        slot = self._display_slots.setdefault(node_id, [float("-inf"), None, None])
+        if slot[1] is not None:
+            r = self.rt.get(node_id)
+            if r is not None:
+                r.stats.counters["display_coalesced"] = r.stats.counters.get("display_coalesced", 0) + 1
+        slot[1] = (kind, data)
+        if slot[2] is not None:
+            return  # a flush is already scheduled; it takes the newest display
+        if not self.observed:
+            return  # headless: keep only the latest; evaluated once at the end of the run
+        wait = slot[0] + 1.0 / min(rate, self.options.display_max_rate) - time.monotonic()
+        if wait <= 0:
+            self._flush_display(node_id)
+        else:
+            slot[2] = self._loop.call_later(wait, self._flush_display, node_id)
+
+    def _flush_display(self, node_id: str) -> None:
+        slot = self._display_slots.get(node_id)
+        if slot is None:
+            return
+        slot[2] = None
+        pending, slot[1] = slot[1], None
+        if pending is not None:
+            slot[0] = time.monotonic()
+            self._emit_display(node_id, *pending)
+
+    def _flush_displays(self) -> None:
+        for nid, slot in self._display_slots.items():
+            if slot[2] is not None:
+                slot[2].cancel()
+            self._flush_display(nid)
+
+    def _emit_display(self, node_id: str, kind: str, data: Any) -> None:
+        if callable(data):
+            try:
+                data = data()
+            except Exception as exc:
+                log.exception("display of node %s failed", node_id)
+                kind, data = "error", {"text": f"display failed: {exc!r}"}
+        self.displays[node_id] = {"kind": kind, "data": data}
+        self._emit({"type": "node_display", "node": node_id, "kind": kind, "data": data})
 
     def _set_state(self, r: _NodeRT, state: NodeState, **extra: Any) -> None:
         if r.stats.state != state.value or extra:
@@ -496,7 +561,8 @@ class Run:
     def _ctx_kw(self, r: _NodeRT) -> dict:
         return {"run_id": self.id, "node_id": r.id, "secrets": self.engine.secrets, "emit_event": self._emit,
                 "is_cancelled": lambda: self._cancelled, "counters": r.stats.counters,
-                "settings": self.workflow.settings, "resources": self.resources, "codec": self.codec}
+                "settings": self.workflow.settings, "resources": self.resources, "codec": self.codec,
+                "show": self._show, "observed": lambda: self.observed}
 
     async def _call(self, inst: Node, method: str, *args: Any) -> Any:
         fn = getattr(inst, method)
@@ -1166,6 +1232,7 @@ class Run:
             for p in self._proposals.values():
                 if not p[-1].done():
                     p[-1].cancel()
+        self._flush_displays()
         self._finalize_states()
         self._flush_stats()
         failed = any(r.stats.failures for r in self.rt.values())
@@ -1177,7 +1244,7 @@ class Run:
             status = "failed" if failed else "completed"
         res = RunResult(self.id, status, self.mode, time.perf_counter() - start, self._activations,
                         {nid: r.stats for nid, r in self.rt.items()}, self.outputs, self.trace,
-                        self._cancel_reason)
+                        self._cancel_reason, dict(self.displays))
         self._finished = True
         self._emit({"type": "run_finished", "status": status, "duration": res.duration, "reason": res.reason,
                     "activations": res.activations})

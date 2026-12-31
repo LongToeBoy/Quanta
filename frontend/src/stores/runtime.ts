@@ -128,9 +128,9 @@ export const useRuntime = defineStore('runtime', () => {
     if (runId.value && active()) await api.cancel(runId.value)
   }
 
-  async function sendEvent(node: string, port: string) {
+  async function sendEvent(node: string, port: string, payload?: unknown) {
     if (!runId.value || !active()) return
-    try { await api.sendEvent(runId.value, node, port) } catch (e: any) { log('error', e.message, node) }
+    try { await api.sendEvent(runId.value, node, port, payload) } catch (e: any) { log('error', e.message, node) }
   }
 
   async function setParameter(node: string, name: string, value: unknown) {

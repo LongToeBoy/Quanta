@@ -5,7 +5,8 @@ import { useWorkflow } from '../stores/workflow'
 import { useRuntime } from '../stores/runtime'
 import TrustDialog from './TrustDialog.vue'
 
-const emit = defineEmits<{ loaded: [] ; issues: []; extensions: [] }>()
+const props = defineProps<{ view: 'editor' | 'dashboard' }>()
+const emit = defineEmits<{ loaded: [] ; issues: []; extensions: []; view: [v: 'editor' | 'dashboard'] }>()
 const workflow = useWorkflow()
 const runtime = useRuntime()
 const files = ref<{ name: string; title?: string; error?: string }[]>([])
@@ -91,6 +92,11 @@ function statusText() {
     <button :disabled="busy" @click="save">Save{{ workflow.dirty ? '*' : '' }}</button>
 
     <span class="sep" />
+    <div class="views">
+      <button :class="{ on: props.view === 'editor' }" @click="emit('view', 'editor')">Editor</button>
+      <button :class="{ on: props.view === 'dashboard' }" @click="emit('view', 'dashboard')">Dashboard</button>
+    </div>
+    <span class="sep" />
     <label>Mode
       <select v-model="mode" :disabled="running">
         <option value="">workflow default</option>
@@ -132,6 +138,11 @@ function statusText() {
 label { display: flex; align-items: center; gap: 4px; color: var(--muted); }
 .sep { width: 1px; height: 20px; background: var(--border); }
 .grow { flex: 1; }
+.views { display: flex; }
+.views button { border-radius: 0; }
+.views button:first-child { border-radius: 4px 0 0 4px; }
+.views button:last-child { border-radius: 0 4px 4px 0; margin-left: -1px; }
+.views button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .status { color: var(--muted); max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-completed { color: var(--ok); }
 .st-failed, .st-error { color: var(--error); }

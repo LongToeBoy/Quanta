@@ -1,0 +1,12 @@
+[extension]
+id = "quanta.controls"
+name = "QUANTA controls"
+version = "0.1.0"
+author = "QUANTA"
+description = "Interactive controls for operating workflows: Push Button, Toggle Switch, Checkbox, Slider, Knob, Numerical Input, Text Input, Dropdown and Radio Selection. Each emits typed values (bool, float, string, index) or events through ordinary ports, keeps its value in a runtime-mutable parameter, emits its starting value at run start (configurable), and then on change or on every set. Widgets are drawn on the node in the editor and on the dashboard; values arrive as set events, so headless runs and scripts can drive the same controls."
+license = "MIT"
+repository = ""
+quanta = ">=0.1,<0.2"
+entry = "__init__:register"
+python_dependencies = []
+capabilities = []

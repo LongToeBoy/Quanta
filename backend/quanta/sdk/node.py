@@ -64,6 +64,11 @@ class Node:
     # May call context.stream() to publish asynchronously after an activation returns (for
     # example while reading a device). Streaming nodes need realtime mode, like realtime sources.
     streaming: ClassVar[bool] = False
+    # Declarative UI widget the editor and dashboard draw on the node, e.g.
+    # {"kind": "slider", "parameter": "value", "event": "set"}: the widget shows parameter
+    # ``parameter`` and, during a run, sends its new value as the payload of event input ``event``
+    # (otherwise it edits the parameter). Purely presentational; see docs/VISUALIZATION.md.
+    widget: ClassVar[dict | None] = None
 
     def __init__(self, parameters: Mapping[str, Any] | None = None, *, instance_id: str | None = None) -> None:
         self.instance_id = instance_id
@@ -267,4 +272,5 @@ class Node:
             "resources": dict(cls.resources),
             "type_vars": [tv.describe(v) for v, tv in (cls.type_vars or {}).items()],
             "aliases": list(cls.aliases or ()),
+            "widget": dict(cls.widget) if cls.widget else None,
         }

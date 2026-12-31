@@ -24,6 +24,18 @@ Click **Run**. By default the engine chooses an execution mode from the workflow
 
 The inspector shows node state, execution count, durations, available previews, latched input metadata and counters such as drops or clock-domain crossings. Use these to tell whether a node is waiting, missing data, or receiving triggers faster than it can process them.
 
+## Live displays, controls and the dashboard
+
+Visualization nodes (Visualization category) draw on the node while the workflow runs: plots,
+oscilloscope, spectrum, histogram, heatmap, gauges, lamps, tables and more. Click `+` on a node
+to enlarge its display. Control nodes (Controls category) draw a slider, knob, button, switch,
+text box or list on the node; while a run is active a change is sent to the node at once, and
+otherwise it changes the saved value.
+
+**Dashboard** in the toolbar switches to an operator view with the items you pinned (right-click
+a node, or use the Inspector). Click **Edit layout** to move and resize them. The layout is saved
+in the workflow. Details: [VISUALIZATION.md](VISUALIZATION.md).
+
 ## Bundled examples
 
 Open these files from **Open workflow**:

@@ -11,6 +11,8 @@ import Palette from './components/Palette.vue'
 import Inspector from './components/Inspector.vue'
 import Toolbar from './components/Toolbar.vue'
 import Extensions from './components/Extensions.vue'
+import Dashboard from './components/Dashboard.vue'
+import { useDashboard } from './stores/dashboard'
 import { api } from './api'
 import { useCatalog } from './stores/catalog'
 import { GROUP_PREFIX, useWorkflow } from './stores/workflow'
@@ -28,6 +30,18 @@ const canvas = ref<HTMLElement | null>(null)
 const showLog = ref(false)
 const showExtensions = ref(false)
 const palette = ref<InstanceType<typeof Palette> | null>(null)
+const dash = useDashboard()
+/** Editor or dashboard. Both stay mounted (v-show), so switching never touches the run. */
+const view = ref<'editor' | 'dashboard'>(localStorage.getItem('quanta.view') === 'dashboard' ? 'dashboard' : 'editor')
+function setView(v: 'editor' | 'dashboard') {
+  if (v === 'dashboard' && workflow.path.length) workflow.exitTo(0)
+  view.value = v
+  localStorage.setItem('quanta.view', v)
+}
+function editNode(node: string) {
+  setView('editor')
+  if (!node.includes('/')) setTimeout(() => focusNode(node), 50)
+}
 let toastTimer: ReturnType<typeof setTimeout> | undefined
 
 function flash(msg: string) {
@@ -133,6 +147,12 @@ function openMenu(ev: MouseEvent, clicked?: string) {
     items.push({ label: 'Open subgraph', run: () => workflow.enter(one.id) })
     items.push({ label: 'Expand subgraph', run: () => expand(one.id) })
     items.push({ label: 'Save as composite...', run: () => saveComposite(one.subgraph ?? '') })
+  }
+  if (one && one.type !== SUBGRAPH && !workflow.isStructural(one)) {
+    const key = workflow.flatId(one.id)
+    for (const o of dash.offers(catalog.byId.get(one.type))) {
+      items.push({ label: `Pin ${o.label} to dashboard`, disabled: dash.pinned(key, o.kind, o.parameter), run: () => { dash.pin(key, o.kind, o.parameter) } })
+    }
   }
   if (ids.length) {
     items.push({ label: `Convert to Subgraph (${ids.length})`, run: () => convert(ids) })
@@ -249,10 +269,11 @@ const lastLog = computed(() => runtime.logs[runtime.logs.length - 1])
 </script>
 
 <template>
-  <div class="app">
-    <header><Toolbar @loaded="onLoaded" @issues="workflow.selected = null" @extensions="showExtensions = true" /></header>
-    <aside class="side left"><Palette ref="palette" @add="addAt" @composite="addComposite" /></aside>
-    <main ref="canvas" class="canvas" @dragover.prevent @drop.prevent="onDrop" @click="menu = null">
+  <div class="app" :class="{ dashboard: view === 'dashboard' }">
+    <header><Toolbar :view="view" @view="setView" @loaded="onLoaded" @issues="workflow.selected = null" @extensions="showExtensions = true" /></header>
+    <main v-if="view === 'dashboard'" class="dash-area"><Dashboard @edit="editNode" /></main>
+    <aside v-show="view === 'editor'" class="side left"><Palette ref="palette" @add="addAt" @composite="addComposite" /></aside>
+    <main v-show="view === 'editor'" ref="canvas" class="canvas" @dragover.prevent @drop.prevent="onDrop" @click="menu = null">
       <nav v-if="workflow.path.length" class="crumbs">
         <a @click="workflow.exitTo(0)">{{ workflow.meta.name || 'Workflow' }}</a>
         <template v-for="(c, i) in workflow.path" :key="i">
@@ -295,7 +316,7 @@ const lastLog = computed(() => runtime.logs[runtime.logs.length - 1])
       </div>
       <div v-if="!workflow.nodes.length && !workflow.path.length" class="empty muted">Drag a node from the left, or double-click one, to start.</div>
     </main>
-    <aside class="side right"><Inspector @focus="focusNode" /></aside>
+    <aside v-show="view === 'editor'" class="side right"><Inspector @focus="focusNode" /></aside>
     <footer class="log" :class="{ open: showLog }">
       <div class="log-bar" @click="showLog = !showLog">
         <span>{{ showLog ? 'Hide log' : 'Log' }} ({{ runtime.logs.length }})</span>
@@ -313,6 +334,7 @@ const lastLog = computed(() => runtime.logs[runtime.logs.length - 1])
 </template>
 
 <style scoped>
+.dash-area { grid-column: 1 / 4; min-height: 0; min-width: 0; overflow: hidden; background: var(--bg); }
 .crumbs { position: absolute; top: 8px; left: 8px; z-index: 5; display: flex; gap: 6px; align-items: center;
   background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; }
 .crumbs a { color: var(--accent); cursor: pointer; }

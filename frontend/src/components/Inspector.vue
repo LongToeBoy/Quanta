@@ -8,6 +8,8 @@ import { useRuntime } from '../stores/runtime'
 import ParamField from './ParamField.vue'
 import PortEditor from './PortEditor.vue'
 import SubgraphPanel from './SubgraphPanel.vue'
+import VizView from './VizView.vue'
+import { useDashboard } from '../stores/dashboard'
 
 const emit = defineEmits<{ focus: [id: string] }>()
 const catalog = useCatalog()
@@ -24,6 +26,8 @@ const grp = computed(() => workflow.group(workflow.selected))
 const isSub = computed(() => inst.value?.type === SUBGRAPH)
 const subDef = computed(() => (isSub.value ? workflow.meta.subgraphs?.[inst.value!.subgraph ?? ''] : undefined))
 const structural = computed(() => workflow.isStructural(inst.value))
+const dash = useDashboard()
+const pins = computed(() => (inst.value && !structural.value ? dash.offers(def.value) : []))
 
 // ----- dynamic interface (e.g. Python Code) -----
 const dynamic = computed(() => !structural.value && !!def.value?.dynamic_interface && Object.values(def.value.dynamic_interface).some(Boolean))
@@ -316,7 +320,16 @@ function displayText(d: { kind: string; data: any }) {
 
       <template v-if="runtime.displays[key]">
         <h4>Output</h4>
-        <pre class="out mono">{{ displayText(runtime.displays[key]) }}</pre>
+        <VizView v-if="runtime.displays[key].kind !== 'text' && typeof runtime.displays[key].data === 'object'" class="out-viz" :display="runtime.displays[key]" compact />
+        <pre v-else class="out mono">{{ displayText(runtime.displays[key]) }}</pre>
+      </template>
+
+      <template v-if="pins.length">
+        <h4>Dashboard</h4>
+        <div class="pins">
+          <button v-for="o in pins" :key="o.kind + (o.parameter ?? '')" :disabled="dash.pinned(key, o.kind, o.parameter)"
+            @click="dash.pin(key, o.kind, o.parameter)">{{ dash.pinned(key, o.kind, o.parameter) ? `Pinned ${o.label}` : `Pin ${o.label}` }}</button>
+        </div>
       </template>
 
       <div class="actions"><button class="danger" @click="workflow.removeNode(inst.id)">Delete node</button></div>
@@ -331,6 +344,8 @@ h4 { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spac
 h5 { margin: 8px 0 4px; font-size: 11px; color: var(--muted); }
 .small { font-size: 11px; }
 .desc { margin: 6px 0; }
+.pins { display: flex; flex-wrap: wrap; gap: 4px; }
+.out-viz { margin: 4px 0; }
 .f { display: flex; flex-direction: column; gap: 3px; margin: 6px 0; color: var(--muted); }
 .f input:not([type=checkbox]), .f select, .f textarea { color: var(--text); width: 100%; }
 .f input[type=checkbox] { align-self: flex-start; }

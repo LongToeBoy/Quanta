@@ -18,8 +18,12 @@ if TYPE_CHECKING:
 class _BaseContext:
     def __init__(self, *, run_id: str, node_id: str, secrets: "SecretStore", emit_event: Callable[[dict], None],
                  is_cancelled: Callable[[], bool], counters: dict[str, int], settings: dict | None = None,
-                 resources: "ResourceScope | None" = None, codec: "ValueCodec | None" = None) -> None:
+                 resources: "ResourceScope | None" = None, codec: "ValueCodec | None" = None,
+                 show: Callable[[str, str, Any, float | None], None] | None = None,
+                 observed: Callable[[], bool] | None = None) -> None:
         self.run_id = run_id
+        self._show = show
+        self._observed = observed
         self._resources = resources
         self._codec = codec
         self.node_id = node_id
@@ -69,9 +73,26 @@ class _BaseContext:
             return resource
         return self._resources.own(resource, self.node_id, self.run_id)
 
-    def show(self, kind: str, data: Any) -> None:
-        """Send bounded, JSON-friendly visualization data to observers (e.g. the UI)."""
-        self._emit_event({"type": "node_display", "node": self.node_id, "kind": kind, "data": data})
+    @property
+    def observed(self) -> bool:
+        """Whether an observer (a UI, the CLI) receives this run's events. Lets a node skip work that
+        only serves a display; headless runs report False."""
+        return True if self._observed is None else self._observed()
+
+    def show(self, kind: str, data: Any, *, rate: float | None = None) -> None:
+        """Send bounded, JSON-friendly visualization data to observers (e.g. the UI).
+
+        ``kind`` names the renderer ("text", "plot", "gauge"... see docs/VISUALIZATION.md).
+        With ``rate`` (Hz) the engine keeps only the latest display of this node and sends it at
+        most ``rate`` times per second, so a node updated at 10 kHz costs the UI ``rate`` messages;
+        superseded displays count as ``display_coalesced``. ``data`` may then be a zero-argument
+        callable, called on the engine's event loop only when the display is actually sent
+        (once at the end of a headless run). Never blocks the caller."""
+        if self._show is not None:
+            self._show(self.node_id, kind, data, rate)
+            return
+        self._emit_event({"type": "node_display", "node": self.node_id, "kind": kind,
+                          "data": data() if callable(data) else data})
 
 
 class ActivationContext(_BaseContext):

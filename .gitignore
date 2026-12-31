@@ -48,6 +48,8 @@ node_modules/
 !/extensions/quanta-video/
 !/extensions/quanta-time/
 !/extensions/quanta-recording/
+!/extensions/quanta-visualization/
+!/extensions/quanta-controls/
 /workflows/*
 !/workflows/demo-arithmetic.json
 !/workflows/demo-barrier-sync.json

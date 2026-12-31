@@ -154,6 +154,7 @@ workflow nodes or between runs.
 | `run_in_thread` | `True` | A synchronous `process()` runs in a worker thread. Set `False` for cheap nodes and for thread-affine code. |
 | `deterministic`, `cacheable` | `True`, `False` | Declared and reported in node descriptions. The engine does not act on them yet. |
 | `resources` | `{}` | Free-form, reported in node descriptions. |
+| `widget` | `None` | Declarative UI widget drawn on the node and the dashboard, for example `{"kind": "slider", "parameter": "value", "event": "set"}`. See [VISUALIZATION.md](VISUALIZATION.md#3-controls). |
 
 Port names must match `^[A-Za-z_][A-Za-z0-9_]*$`. A name cannot be used for both a data and an
 event port in the same direction. Names starting with `@` are reserved for the control ports
@@ -348,7 +349,8 @@ Both have:
 | `count(name, n=1)` | Increment a custom counter shown in the inspector (`RunResult.nodes[id].counters`). |
 | `log(message, level="info")` | Log and send a `node_log` event to observers (the UI). |
 | `progress(fraction=None, message=None)` | Send a `node_progress` event. |
-| `show(kind, data)` | Send bounded, JSON-friendly display data (`node_display`), for example `show("text", {"text": "..."})`. |
+| `show(kind, data, *, rate=None)` | Send bounded, JSON-friendly display data (`node_display`), for example `show("text", {"text": "..."})`. `data` may be a callable, evaluated only when the message is sent. With `rate`, messages are coalesced to the latest and sent at most `rate` per second. The latest display per node is in `RunResult.displays`. Kinds and data shapes: [VISUALIZATION.md](VISUALIZATION.md). |
+| `observed` | `True` while a UI or other listener receives run events. Lets expensive displays skip work in headless runs. |
 | `codec` | A `ValueCodec` over the run's type registry: `encode(value, type_id=None)` gives JSON-safe data, `decode(data)` restores it (see §10.1). |
 
 `ActivationContext` only:
@@ -1385,6 +1387,10 @@ Import only these names from `quanta.sdk`:
 | `Resource`, `ResourceClosed`, `ResourceBusy`, `resource_type` | live handles and their types, see section 17 |
 | `Stream`, `StreamContext` | background streams of `streaming` nodes, see section 17 |
 | `ValueCodec`, `CodecError` | safe JSON encoding of values through registered serializers, see section 10.1 |
+
+Related host-side additions: `RunResult.displays` (latest `{kind, data}` per node) and
+`RunOptions.display_max_rate` (default 60). They are part of the engine API used by the CLI and
+tests, not of `quanta.sdk`.
 
 Everything else (`quanta.engine`, `quanta.registry`, `quanta.extensions.*`, `quanta.app`, the
 `staged_*` attributes of `ExtensionAPI`, private context attributes) is internal and may

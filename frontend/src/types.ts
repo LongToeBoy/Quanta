@@ -14,6 +14,8 @@ export interface NodeDef {
   dynamic_interface?: Record<Category, boolean>
   default_interface?: PortSpec[] | null
   has_template?: boolean
+  /** Declarative UI widget (quanta.controls and any extension): drawn on the node and the dashboard. */
+  widget?: { kind: string; parameter?: string; event: string; options?: string } | null
   owner?: string
 }
 /** One port of a dynamic interface. `id` stays the same across renames. */

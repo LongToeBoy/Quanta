@@ -6,6 +6,8 @@ import type { NodeInstance } from '../types'
 import { CONTROL_IN, CONTROL_OUT, SUBGRAPH, useCatalog } from '../stores/catalog'
 import { useWorkflow } from '../stores/workflow'
 import { useRuntime } from '../stores/runtime'
+import VizView from './VizView.vue'
+import ControlWidget from './ControlWidget.vue'
 
 const props = defineProps<NodeProps<{ inst: NodeInstance }>>()
 const catalog = useCatalog()
@@ -94,6 +96,11 @@ const st = computed(() => {
 const issues = computed(() => workflow.issuesByNode.get(props.id) ?? [])
 const errors = computed(() => issues.value.filter((i) => i.severity === 'error'))
 const display = computed(() => runtime.displays[key.value])
+const widget = computed(() => (!structural.value && def.value?.widget ? def.value : undefined))
+const WIDE = new Set(['plot', 'bars', 'candles', 'heatmap', 'image', 'table'])
+const rich = computed(() => !!display.value && !widget.value && display.value.kind !== 'text' && display.value.kind !== 'error' && typeof display.value.data === 'object')
+const wide = computed(() => rich.value && WIDE.has(display.value!.kind))
+const enlarged = ref(false)
 const prog = computed(() => runtime.progress[key.value])
 const title = computed(() => inst.value.title || subDef.value?.name || def.value?.display_name || inst.value.type)
 const missing = computed(() => isSub.value ? !subDef.value : !def.value)
@@ -116,7 +123,7 @@ function displayText(d: { kind: string; data: any }) {
 </script>
 
 <template>
-  <div class="qn" :class="[state && `s-${state}`, { selected: props.selected, missing, disabled: inst.disabled, sub: isSub }]" @dblclick.stop="isSub && workflow.enter(props.id)">
+  <div class="qn" :class="[state && `s-${state}`, { selected: props.selected, missing, disabled: inst.disabled, sub: isSub, wide }]" @dblclick.stop="isSub && workflow.enter(props.id)">
     <div class="qn-head">
       <span class="qn-title" :title="`${inst.id} (${inst.type})`">{{ title }}</span>
       <span v-if="errors.length" class="qn-issue" :title="errors.map((i) => i.message).join('\n')">{{ errors.length }}</span>
@@ -158,7 +165,20 @@ function displayText(d: { kind: string; data: any }) {
     </div>
 
     <div v-if="prog && prog.fraction != null" class="qn-progress"><div :style="{ width: `${Math.round(prog.fraction * 100)}%` }" /></div>
-    <pre v-if="display" class="qn-display mono">{{ displayText(display) }}</pre>
+    <ControlWidget v-if="widget" :inst="inst" :def="widget" :run-key="key" :edit-id="props.id" compact />
+    <div v-else-if="rich" class="qn-viz">
+      <VizView :display="display!" compact />
+      <button class="qn-enlarge nodrag" title="Enlarge" @click.stop="enlarged = true">+</button>
+    </div>
+    <pre v-else-if="display" class="qn-display mono">{{ displayText(display) }}</pre>
+    <Teleport to="body">
+      <div v-if="enlarged && display" class="qn-modal" @click.self="enlarged = false">
+        <div class="qn-modal-box">
+          <div class="qn-modal-head"><strong>{{ title }}</strong><button @click="enlarged = false">Close</button></div>
+          <div class="qn-modal-body"><VizView :display="display" /></div>
+        </div>
+      </div>
+    </Teleport>
 
     <div class="qn-foot">
       <button v-if="def && hiddenControls" class="qn-timing nodrag" :class="{ on: showTiming, set: timingSet }" @click.stop="toggleTiming">
@@ -213,6 +233,14 @@ function displayText(d: { kind: string; data: any }) {
 .h-event { background: var(--event); }
 .h-control { background: var(--control); }
 .qn-display { margin: 4px 8px; padding: 4px 6px; background: var(--bg); border-radius: 4px; max-height: 120px; overflow: auto; white-space: pre-wrap; }
+.qn.wide { min-width: 260px; max-width: 360px; width: 300px; }
+.qn-viz { position: relative; margin: 4px 8px; }
+.qn-enlarge { position: absolute; top: -2px; right: -4px; padding: 0 5px; font-size: 11px; border: none; background: transparent; color: var(--muted); }
+.qn-enlarge:hover { color: var(--text); }
+.qn-modal { position: fixed; inset: 0; background: #000a; z-index: 60; display: flex; align-items: center; justify-content: center; }
+.qn-modal-box { width: min(1100px, 92vw); height: min(720px, 85vh); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; display: flex; flex-direction: column; }
+.qn-modal-head { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; background: var(--panel-2); border-radius: 8px 8px 0 0; }
+.qn-modal-body { flex: 1; min-height: 0; padding: 10px; display: flex; flex-direction: column; font-size: 12px; }
 .qn-progress { height: 3px; margin: 4px 8px; background: var(--bg); }
 .qn-progress div { height: 100%; background: var(--accent); }
 .qn-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 2px 6px 4px; min-height: 6px; }

@@ -92,6 +92,7 @@ In the editor, open **Extensions → Install**, point to the directory, and revi
 
 - [User guide](docs/USER_GUIDE.md): build, inspect, save and run workflows.
 - [Execution timing](docs/TIMING.md): triggers, clocks, ordering, feedback and cancellation.
+- [Visualization and dashboard](docs/VISUALIZATION.md): display kinds, controls, dashboard layout.
 - [Extension development](docs/EXTENSION_DEVELOPMENT.md): public Python SDK and distribution.
 - [Architecture](docs/ARCHITECTURE.md): internal boundaries and design decisions.
 - [Contributing](CONTRIBUTING.md): setup, testing and pull requests.

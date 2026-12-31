@@ -1,0 +1,12 @@
+[extension]
+id = "quanta.visualization"
+name = "QUANTA visualization"
+version = "0.1.0"
+author = "QUANTA"
+description = "Live and static visualization: Numerical Display, Text Display, Boolean Indicator, Gauge, Line Plot, Multi-channel Plot, Oscilloscope (auto, normal, single and free trigger), XY Plot, Scatter Plot, Spectrum Plot (FFT), Histogram, Heatmap (matrix and waterfall), Image Preview, Table and Candlestick Plot. Titles, axis labels, units, ranges, automatic scaling, linear and logarithmic axes, colors, channel names, bounded history and a display refresh rate independent of the data rate. Displays are declarative specs drawn by the editor and dashboard on the node and in an expanded view; long series are min/max downsampled and images are sent compressed. No backpressure on computation; headless runs keep only the latest display."
+license = "MIT"
+repository = ""
+quanta = ">=0.1,<0.2"
+entry = "__init__:register"
+python_dependencies = ["numpy>=1.24"]
+capabilities = []
