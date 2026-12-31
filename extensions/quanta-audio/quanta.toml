@@ -1,0 +1,13 @@
+[extension]
+id = "quanta.audio"
+name = "QUANTA audio"
+version = "0.1.0"
+author = "QUANTA"
+description = "Audio acquisition and playback: list devices, microphone input as a stream of audio blocks, speaker output, audio file read and write (WAV, FLAC, OGG and more through libsndfile), a sliding audio buffer and stream information. Sample rate, channels, block size, sample format, device selection and latency metadata. Bounded buffers with explicit overflow policies; the audio callback never blocks. Includes simulated devices (sim://) for testing without hardware. Samples are NumPy arrays."
+license = "MIT"
+repository = ""
+quanta = ">=0.1,<0.2"
+entry = "__init__:register"
+python_dependencies = ["numpy>=1.24", "sounddevice>=0.4.6", "soundfile>=0.12"]
+requires = { "quanta.numpy" = ">=0.1" }
+capabilities = ["hardware"]

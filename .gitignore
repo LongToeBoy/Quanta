@@ -43,6 +43,9 @@ node_modules/
 !/extensions/quanta-serial/
 !/extensions/quanta-usb/
 !/extensions/quanta-network/
+!/extensions/quanta-numpy/
+!/extensions/quanta-audio/
+!/extensions/quanta-video/
 /workflows/*
 !/workflows/demo-arithmetic.json
 !/workflows/demo-barrier-sync.json

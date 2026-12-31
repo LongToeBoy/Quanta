@@ -1617,4 +1617,6 @@ class Receive(Node):
 
 Buffering, backpressure, drop counters, timestamps and threading conventions for streams are in
 [TIMING.md section 13](TIMING.md#13-streaming-and-performance-conventions). The `quanta-process`,
-`quanta-serial`, `quanta-network` and `quanta-files` (File Watch) extensions are complete examples.
+`quanta-serial`, `quanta-network` and `quanta-files` (File Watch) extensions are complete examples;
+`quanta-audio` (a driver callback thread) and `quanta-video` (a grabber thread) show how to
+hand data from a foreign thread to a stream through a bounded queue.

@@ -1,0 +1,13 @@
+[extension]
+id = "quanta.numpy"
+name = "QUANTA NumPy"
+version = "0.1.0"
+author = "QUANTA"
+description = "NumPy arrays as a native value type: construction (array, zeros, ones, arange, linspace), shape (reshape, flatten, transpose, concatenate, stack, slice, broadcast, cast), elementwise arithmetic with broadcasting, matrix multiplication, dot, norm, reductions (mean, standard deviation, min, max, sum), FFTs and spectra (magnitude, phase, frequency bins, windows) and conversions to lists and bytes. Arrays pass between nodes by reference, never serialized."
+license = "MIT"
+repository = ""
+quanta = ">=0.1,<0.2"
+entry = "__init__:register"
+python_dependencies = ["numpy>=1.24"]
+requires = {}
+capabilities = []

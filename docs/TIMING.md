@@ -308,6 +308,15 @@ stream, drop the oldest data when it is full, and count what they dropped:
 | Process Output / Error | 4 MB before the first reader, then 4096 chunks per reader | `dropped_chunks` |
 | Serial Receive Stream | the operating system's and pyserial's input buffer | `resync_bytes` (frames skipped while looking for the header) |
 | Simulated serial devices | 4096 bytes | `overruns` on the port (like a UART overflow) |
+| Microphone Input | `queue_blocks` blocks (default 32) filled by the driver callback; `overflow` drops the oldest or newest | `dropped_blocks`; `overflows` for samples lost in the driver |
+| Speaker Output | `buffer_seconds` of frames read by the driver callback; `when_full` waits (backpressure) or drops | `dropped_frames`; `silent_frames` when the callback found the buffer empty or busy; `underflows` |
+| Camera Capture | `queue_frames` frames (default 4) filled by the grabber thread; `overflow` drops the oldest or newest | `dropped_frames`, `read_failures`; `skipped_frames` for `every` |
+| Video File Read | `queue_frames` frames, lossless: the grabber waits for the workflow | none |
+
+Driver callbacks (PortAudio) and grabber threads (OpenCV) never block on the workflow and never
+emit: they copy into the bounded queue, count losses and wake the stream body on the event
+loop. Audio blocks and video frames also carry their own `frame` or `index` numbers, so a
+consumer sees a gap even when it was not watching the counters.
 
 **3. In the graph.** The consumer's busy policy chooses the semantics:
 
@@ -343,4 +352,11 @@ is activated again. Both need realtime mode.
 
 **Large values.** Values travel by reference and are never copied by the engine. Do not mutate
 a value after emitting it: emit a fresh `bytes`, list or array (or a read-only view) per
-emission, and let consumers copy only when they modify.
+emission, and let consumers copy only when they modify. NumPy results, audio blocks and video
+frames are read-only arrays for this reason.
+
+**Performance checks.** `tests/test_streaming_performance.py` runs on simulated devices and
+fails when these regress: a microphone at 48 kHz with 128-frame blocks (375 blocks per second)
+delivers 200 blocks without a drop; 640 x 480 camera frames at 120 fps fan out to two
+consumers as the same array object (no copies, no drops); a 32 MB array goes through Reshape,
+Transpose and Slice and still shares memory with the source.

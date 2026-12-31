@@ -1,0 +1,13 @@
+[extension]
+id = "quanta.video"
+name = "QUANTA video"
+version = "0.1.0"
+author = "QUANTA"
+description = "Cameras and video files through OpenCV: discover cameras, open a camera as a resource, capture a live stream of timestamped frames or a single snapshot, read and write video files, convert and resize frames, encode JPEG or PNG and inspect frames. A background grabber with a bounded frame queue and explicit drop policies keeps capture from blocking the workflow. Includes simulated cameras (sim://) for testing without hardware. Images are NumPy arrays."
+license = "MIT"
+repository = ""
+quanta = ">=0.1,<0.2"
+entry = "__init__:register"
+python_dependencies = ["numpy>=1.24", "opencv-python-headless>=4.8"]
+requires = { "quanta.numpy" = ">=0.1" }
+capabilities = ["hardware"]
