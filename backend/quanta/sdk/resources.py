@@ -13,7 +13,11 @@ value, but it is never serialized, copied or owned by the nodes that receive it:
 * **Concurrency.** ``use()`` holds the handle's lock for one operation and checks it first.
   Operations from several nodes on the same handle are therefore serialized; their order
   follows the graph. Long operations should work in short chunks so others can interleave.
-* **Closing** is idempotent and thread-safe. ``_release()`` runs exactly once.
+* **Closing** is idempotent and thread-safe. ``_release()`` runs exactly once. If another
+  thread is inside ``use()`` at that moment, ``close()`` calls ``interrupt()`` and the native
+  release is deferred until that operation leaves ``use()``, so a handle is never freed under a
+  running call (set ``release_waits_for_use = False`` for libraries whose close is the way to
+  abort a blocked call, like pyserial).
   ``invalidate(reason)`` closes a handle after a failure (a device was unplugged).
 * **Cancellation.** ``interrupt()`` asks a blocking operation to return early (default: no
   op). Nodes call it from ``cancel()``; it must not close the handle.
@@ -43,6 +47,7 @@ class ResourceBusy(NodeError):
 
 class Resource:
     kind: str = "resource"
+    release_waits_for_use: bool = True
 
     def __init__(self, label: str = "") -> None:
         self.id = next(_ids)
@@ -52,6 +57,7 @@ class Resource:
         self.run_id: str | None = None
         self.reason: str | None = None
         self._closed = False
+        self._released = False
         self._lock = threading.RLock()
         self._state_lock = threading.Lock()
 
@@ -76,6 +82,11 @@ class Resource:
             yield self
         finally:
             self._lock.release()
+            if self._closed and not self._released and self._lock.acquire(blocking=False):
+                try:  # a close() arrived during this operation and left the release to us
+                    self._do_release()
+                finally:
+                    self._lock.release()
 
     def close(self, reason: str = "closed") -> bool:
         """Close the handle. Returns False when it was already closed. Errors are logged."""
@@ -83,11 +94,35 @@ class Resource:
             if self._closed:
                 return False
             self._closed, self.reason = True, reason
+        if not self.release_waits_for_use:
+            self._do_release()
+            return True
+        if self._lock.acquire(blocking=False):  # no operation in flight (or it is ours)
+            try:
+                self._do_release()
+            finally:
+                self._lock.release()
+            return True
+        try:
+            self.interrupt()
+        except Exception:
+            log.exception("interrupting %s failed", self)
+        if self._lock.acquire(blocking=False):  # the operation ended meanwhile
+            try:
+                self._do_release()
+            finally:
+                self._lock.release()
+        return True
+
+    def _do_release(self) -> None:
+        with self._state_lock:
+            if self._released:
+                return
+            self._released = True
         try:
             self._release()
         except Exception:
             log.exception("releasing %s failed", self)
-        return True
 
     def invalidate(self, reason: str) -> None:
         """Mark the handle unusable after a failure and release it."""
@@ -144,16 +179,20 @@ class ResourceScope:
     def __init__(self) -> None:
         self._items: list[Resource] = []
         self._lock = threading.Lock()
+        self._closed = False
 
     def own(self, resource: Resource, owner: str, run_id: str) -> Resource:
         if not isinstance(resource, Resource):
             raise TypeError("own() expects a quanta.sdk.Resource")
-        if resource.owner is not None and resource.owner != owner:
-            raise NodeError(f"{resource!r} is already owned by '{resource.owner}'")
-        resource.owner, resource.run_id = owner, run_id
         with self._lock:
-            if resource not in self._items:
+            if resource.owner is not None and resource.owner != owner:
+                raise NodeError(f"{resource!r} is already owned by '{resource.owner}'")
+            resource.owner, resource.run_id = owner, run_id
+            late = self._closed
+            if not late and resource not in self._items:
                 self._items.append(resource)
+        if late:  # owned after the run closed its resources: close it at once, never leak it
+            resource.close("run ended")
         return resource
 
     @property
@@ -164,6 +203,7 @@ class ResourceScope:
     def close_all(self, reason: str = "run ended") -> int:
         with self._lock:
             items, self._items = self._items[::-1], []
+            self._closed = True
         n = 0
         for r in items:
             n += r.close(reason)

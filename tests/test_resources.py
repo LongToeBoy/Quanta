@@ -181,3 +181,107 @@ def test_streaming_node_rejects_deterministic_mode(app):
     _register_stream(app)
     rep = app.validate(wf([("s", "test_stream")], [], settings={"timing": {"mode": "deterministic"}}))
     assert any(i.code == "nondeterministic_source" for i in rep.issues)
+
+
+# ----- regressions from the Phase B review -----
+def test_close_during_use_defers_native_release():
+    log = []
+    h = Handle(log, "x")
+    inside, leave = threading.Event(), threading.Event()
+
+    def op():
+        with h.use():
+            inside.set()
+            leave.wait(5)
+            log.append(("op done", "x"))
+    t = threading.Thread(target=op)
+    t.start()
+    inside.wait(5)
+    assert h.close("closing") is True and h.closed
+    assert log == []  # not released under the running operation
+    leave.set()
+    t.join(5)
+    assert log == [("op done", "x"), ("release", "x")]
+    assert h.close() is False and log.count(("release", "x")) == 1
+
+
+def test_own_after_close_all_closes_at_once():
+    from quanta.sdk.resources import ResourceScope
+    log = []
+    scope = ResourceScope()
+    scope.own(Handle(log, "a"), "n", "r")
+    assert scope.close_all() == 1
+    late = scope.own(Handle(log, "b"), "n", "r")
+    assert late.closed and log == [("release", "a"), ("release", "b")]
+
+
+def test_stream_opened_after_activation_still_starts(app):
+    import asyncio
+
+    class Late(Node):
+        """Opens its stream from a thread after process() returned (like a device callback)."""
+        identifier = "quanta.demo.test_late_stream"
+        streaming = True
+        run_in_thread = False
+        outputs = {"v": Output("core.int")}
+
+        def process(self, inputs, ctx):
+            async def body(stream):
+                await stream.emit({"v": 7})
+            threading.Timer(0.1, lambda: ctx.stream(body)).start()
+            return {"v": 0}
+    app.nodes.register(Late, owner="quanta.demo")
+    w = wf([("l", "quanta.demo.test_late_stream", {})], [])
+
+    async def scenario():
+        r = app.prepare(w, retain_all=True, until="cancelled")
+        task = asyncio.create_task(r.execute())
+        await asyncio.sleep(0.5)  # before the fix the late stream's gate never opened
+        r.cancel()
+        res = await asyncio.wait_for(task, 5)
+        await r.close()
+        return res
+    res = asyncio.run(scenario())
+    assert res.output("l", "v") == 7
+
+
+def test_cancel_force_closes_resources_of_a_blocked_thread(app, monkeypatch):
+    import asyncio
+    import time
+    from quanta.engine import runtime
+
+    monkeypatch.setattr(runtime, "THREAD_GRACE", 0.3)
+
+    class Blocking(Resource):
+        kind = "blocking"
+        release_waits_for_use = False  # like a pipe: only closing it ends a blocked call
+
+        def __init__(self):
+            super().__init__("b")
+            self.gone = threading.Event()
+
+        def _release(self):
+            self.gone.set()
+
+    class Stuck(Node):
+        identifier = "quanta.demo.test_stuck"
+        outputs = {"ok": Output("core.bool")}
+
+        def process(self, inputs, ctx):
+            b = ctx.own(Blocking())
+            b.gone.wait(30)  # no cancel() hook can end this; closing the resource does
+            return {"ok": True}
+    app.nodes.register(Stuck, owner="quanta.demo")
+    w = wf([("s", "quanta.demo.test_stuck", {})], [])
+
+    async def scenario():
+        r = app.prepare(w, retain_all=True)
+        task = asyncio.create_task(r.execute())
+        await asyncio.sleep(0.2)
+        t0 = time.monotonic()
+        r.cancel()
+        res = await asyncio.wait_for(task, 10)
+        await r.close()
+        return res, time.monotonic() - t0
+    res, took = asyncio.run(scenario())
+    assert res.status == "cancelled" and took < 5

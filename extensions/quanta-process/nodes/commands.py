@@ -10,7 +10,8 @@ import time
 
 from quanta.sdk import EventInput, EventOutput, Input, Node, NodeError, Output, Parameter
 
-from .handle import EOF_MARK, STOP_POLICIES, ProcessHandle, build_command, build_cwd, build_env, popen, to_bytes
+from .handle import (EOF_MARK, STOP_POLICIES, ProcessHandle, build_command, build_cwd, build_env, kill_tree,
+                     popen, to_bytes)
 
 CAT = "System/Processes"
 HANDLE = "quanta.process.handle"
@@ -69,7 +70,7 @@ class ExecuteCommand(Node):
         with self._lock:
             p = self._proc
         if p is not None and p.poll() is None:
-            p.kill()
+            kill_tree(p)
 
     def process(self, inputs, ctx):
         p = self.parameters
@@ -81,14 +82,19 @@ class ExecuteCommand(Node):
         proc = popen(cmd, shell, cwd, env, stdin=True)
         with self._lock:
             self._proc = proc
+        if ctx.cancelled:  # cancel() ran before _proc was set
+            kill_tree(proc)
         timeout = p["timeout"] or None
         timed_out = False
         try:
             out, err = proc.communicate(data, timeout=timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
-            proc.kill()
-            out, err = proc.communicate()
+            kill_tree(proc)
+            try:
+                out, err = proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:  # a stray grandchild still holds the pipes
+                out, err = b"", b""
         finally:
             with self._lock:
                 self._proc = None
@@ -182,7 +188,6 @@ class _PipeReader(Node):
             raise NodeError(f"{h} has no {self.pipe} pipe")
         if self._stream is not None:
             self._stream.cancel()
-        q = pipe.subscribe()
         lines, enc = self.parameters["mode"] == "lines", self.parameters["encoding"]
 
         async def emit(stream, data: bytes):
@@ -191,6 +196,7 @@ class _PipeReader(Node):
 
         async def body(stream):
             buf = b""
+            q = pipe.subscribe()  # here, so a stream that never starts subscribes nothing
             try:
                 while True:
                     try:

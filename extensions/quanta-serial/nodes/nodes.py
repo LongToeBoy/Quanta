@@ -7,7 +7,7 @@ import asyncio
 import serial
 from serial.tools import list_ports
 
-from quanta.sdk import EventOutput, Input, Node, NodeError, Output, Parameter
+from quanta.sdk import EventOutput, Input, Node, NodeError, Output, Parameter, ResourceClosed
 
 from .handle import (KEEP, PARITY, SETTING_KEYS, STOPBITS, SerialHandle, delimiter_bytes, open_port, port_settings,
                      to_bytes)
@@ -232,7 +232,10 @@ class SerialReceive(Node):
                 await stream.emit({"data": msg, "text": text}, {"received": text if enc else msg})
 
             while not h.closed:
-                chunk = await stream.run_blocking(h.read_available)
+                try:
+                    chunk = await stream.run_blocking(h.read_available)
+                except ResourceClosed:  # closed by Serial Close between the check and the read
+                    break
                 if not chunk:
                     await asyncio.sleep(p["poll_interval"])
                     continue

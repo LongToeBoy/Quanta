@@ -1566,6 +1566,16 @@ class Write(Node):
 * Cancellation: override `interrupt()` to make a blocking call in another thread return early
   (for example `cancel_read()`), and call it from the node's `cancel()`. It must not close
   the handle, since the node may not own it.
+* Closing while in use: `close()` from another thread (a Close node, run cancellation)
+  first calls `interrupt()`. If no `use()` block holds the lock, `_release()` runs at once;
+  otherwise it runs when the holder leaves `use()`, so the native object is never freed under
+  a running call. Set `release_waits_for_use = False` when the native library allows closing
+  from another thread to unblock a read (pyserial does). Either way `closed` is true
+  immediately and `_release()` runs once.
+* On cancel the engine calls `cancel()` on every streaming node and `interrupt()` on every
+  live handle in the run, then waits for worker threads. If threads are still blocked after
+  a short grace period (about 3 s), it force-closes every resource in the run and waits again,
+  so a call stuck in native code cannot hang the run forever.
 
 ### 17.4 Streams
 
@@ -1592,7 +1602,9 @@ class Receive(Node):
 ```
 
 * `ctx.stream(fn)` starts `async fn(stream_context)` once the activation's own results are
-  committed. If the activation fails, the stream never starts.
+  delivered downstream, so a stream emission never overtakes the result of the activation
+  that opened it. If the activation fails, the stream never starts. A stream opened later
+  (from a callback after `process()` returned) starts at once.
 * `await stream.emit(outputs, events)` publishes like a source emission: data first, then
   events.
 * `await stream.run_blocking(fn, *args)` runs a blocking call in a worker thread that the
@@ -1605,4 +1617,4 @@ class Receive(Node):
 
 Buffering, backpressure, drop counters, timestamps and threading conventions for streams are in
 [TIMING.md section 13](TIMING.md#13-streaming-and-performance-conventions). The `quanta-process`,
-`quanta-serial` and `quanta-files` (File Watch) extensions are complete examples.
+`quanta-serial`, `quanta-network` and `quanta-files` (File Watch) extensions are complete examples.

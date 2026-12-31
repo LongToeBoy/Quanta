@@ -35,6 +35,7 @@ from quanta.types.registry import TypeRegistry
 from quanta.types.values import Event, Meta
 
 log = logging.getLogger("quanta.engine")
+THREAD_GRACE = 3.0  # seconds a cancelled run waits for node threads before force-closing resources
 
 
 class NodeState(str, Enum):
@@ -181,8 +182,10 @@ class Activation:
     cause_seq: int | None
     order: int
     created: float = field(default_factory=time.time)
-    # Streams opened by this activation start once its results are committed (realtime only).
+    # Streams opened by this activation start once its results are committed and delivered
+    # (realtime only). gate_state: None while it runs, then True (start) or False (never start).
     gates: list = field(default_factory=list)
+    gate_state: bool | None = None
 
 
 class _Slot:
@@ -410,12 +413,18 @@ class Run:
             return
         self._cancelled, self._cancel_reason = True, reason
         for r in self.rt.values():
-            if r.running or r.stats.state == NodeState.RUNNING.value:
+            # Streaming nodes may have background work even when their state is COMPLETED.
+            if r.running or r.stats.state == NodeState.RUNNING.value or r.cls.streaming:
                 try:
                     r.inst.cancel()
                 except Exception:
                     log.exception("cancel hook of %s failed", r.id)
             r.space.set()
+        for res in self.resources.items:  # unblock node threads waiting on a handle
+            try:
+                res.interrupt()
+            except Exception:
+                log.exception("interrupting %r failed", res)
         for t in list(self._tasks):
             t.cancel()
         if self._main_task is not None:
@@ -600,7 +609,7 @@ class Run:
     async def _invoke(self, r: _NodeRT, act: Activation) -> tuple[dict, list]:
         ctx = ActivationContext(cause=act.cause, event=act.event, metas=act.metas, time=act.time,
                                 domain=act.domain, tick=act.tick, cause_seq=act.cause_seq,
-                                open_stream=(lambda fn, _r=r, _a=act: self._open_stream(_r, fn, _a.gates))
+                                open_stream=(lambda fn, _r=r, _a=act: self._open_stream(_r, fn, _a))
                                 if r.cls.streaming else None,
                                 **self._ctx_kw(r))
         st = r.stats
@@ -754,8 +763,17 @@ class Run:
         r.running += 1
         self._spawn(self._run_act_rt(r, act))
 
+    @staticmethod
+    def _open_gates(act: Activation, start: bool) -> None:
+        if act.gate_state is None:
+            act.gate_state = start
+        for g in act.gates:
+            if not g.done():
+                g.set_result(act.gate_state)
+
     async def _run_act_rt(self, r: _NodeRT, act: Activation) -> None:
         acts: list[Activation] = []
+        ok = False
         try:
             try:
                 outputs, fired = await self._invoke(r, act)
@@ -767,20 +785,21 @@ class Run:
             else:
                 acts = self._react_rt(*self._hold_or_commit(r, act, outputs, fired))
                 self._set_state(r, NodeState.RUNNING if r.pending or r.running > 1 else NodeState.COMPLETED)
-                for g in act.gates:
-                    if not g.done():
-                        g.set_result(True)
+                ok = True
         finally:
-            for g in act.gates:  # failed or cancelled: the streams it opened never start
-                if not g.done():
-                    g.set_result(False)
+            if not ok:  # failed or cancelled: the streams it opened never start
+                self._open_gates(act, False)
             r.running -= 1
             while r.pending and r.running < self._cap(r) and not self._cancelled:
                 self._start_rt(r, r.pending.popleft())
             r.stats.queue_depth = len(r.pending)
             r.space.set()
-        for a in acts:
-            await self._admit_rt(a)
+        try:
+            for a in acts:
+                await self._admit_rt(a)
+        finally:
+            # Only now: stream emissions must not overtake this activation's own results.
+            self._open_gates(act, ok and not self._cancelled)
 
     async def _deliver_external_rt(self, node_id: str, port: str, payload: Any) -> None:
         ev = self._external_event(node_id, port, payload)
@@ -849,7 +868,7 @@ class Run:
             await self._admit_rt(a)
 
     # ===== streams (streaming nodes, realtime mode) =====
-    def _open_stream(self, r: _NodeRT, fn: Callable, gates: list) -> Stream:
+    def _open_stream(self, r: _NodeRT, fn: Callable, act: Activation) -> Stream:
         handle = Stream()
         if self.mode != "realtime":
             raise NodeError("streams need realtime mode")
@@ -858,7 +877,10 @@ class Run:
             if self._cancelled or self._closed:
                 return
             gate = self._loop.create_future()
-            gates.append(gate)
+            if act.gate_state is not None:  # opened after the activation finished (a callback)
+                gate.set_result(act.gate_state)
+            else:
+                act.gates.append(gate)
             handle._attach(self._spawn(self._stream_task(r, fn, gate)), self._loop)
         if not self._on_loop(start):
             raise NodeError(f"run {self.id} has finished")
@@ -1120,7 +1142,14 @@ class Run:
                 await asyncio.gather(*self._tasks, return_exceptions=True)
             if self._threads:
                 log.info("waiting for %d node thread(s) to return", len(self._threads))
-                await asyncio.gather(*self._threads, return_exceptions=True)
+                _, pending = await asyncio.wait(set(self._threads), timeout=THREAD_GRACE if self._cancelled else None)
+                if pending:
+                    # A thread blocked on I/O that only closing its handle can end (a full pipe, a
+                    # read without timeout): close the run's resources now instead of hanging.
+                    log.warning("run %s: %d node thread(s) still blocked after %.0f s; closing resources",
+                                self.id, len(pending), THREAD_GRACE)
+                    await asyncio.to_thread(self.resources.close_all, "run cancelled (forced)")
+                    await asyncio.gather(*pending, return_exceptions=True)
             for p in self._proposals.values():
                 if not p[-1].done():
                     p[-1].cancel()

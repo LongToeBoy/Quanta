@@ -44,9 +44,11 @@ endpoint in that direction.
 
 ## Behaviour
 
-Transfers block in worker threads with a timeout (`timeout` per node, or the device default).
-A timeout gives `timed_out` (reads) or an error (writes, control). Any other I/O error closes
-the handle with `device error: ...` and fails the node. When the run stops, claimed interfaces
+Transfers block in worker threads with a timeout (`timeout` per node, or the device default,
+at least 1 ms because libusb treats 0 as forever). A timeout gives `timed_out` (reads) or an
+error (writes, control). An invalid argument (a wrong endpoint) fails the node and keeps the
+device open; any other I/O error closes the handle with `device error: ...` and fails the
+node. If opening fails half way, the interface is released and a detached driver reattached. When the run stops, claimed interfaces
 are released, detached kernel drivers reattached, and devices freed.
 
 ## Tested and untested

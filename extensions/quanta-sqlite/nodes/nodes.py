@@ -3,6 +3,7 @@ output, so chaining nodes by that output orders their statements."""
 from __future__ import annotations
 
 import sqlite3
+from urllib.parse import quote
 
 from quanta.sdk import Input, Node, NodeError, Output, Parameter
 
@@ -39,12 +40,13 @@ class OpenDatabase(Node):
         p = self.parameters
         path = resolve_db_path(inputs.get("path") or p["path"], ctx)
         mode = {"read_write_create": "rwc", "read_write": "rw", "read_only": "ro"}[p["mode"]]
+        conn = None
         try:
             if path == ":memory:":
                 conn = sqlite3.connect(":memory:", timeout=p["busy_timeout"], isolation_level=None,
                                        check_same_thread=False)
             else:
-                uri = "file:" + path.replace("\\", "/").replace("?", "%3f").replace("#", "%23") + f"?mode={mode}"
+                uri = "file:" + quote(path.replace("\\", "/"), safe="/:") + f"?mode={mode}"
                 conn = sqlite3.connect(uri, uri=True, timeout=p["busy_timeout"], isolation_level=None,
                                        check_same_thread=False)
             if p["foreign_keys"]:
@@ -52,6 +54,8 @@ class OpenDatabase(Node):
             if p["journal"] == "wal" and path != ":memory:":
                 conn.execute("PRAGMA journal_mode = WAL")
         except sqlite3.Error as exc:
+            if conn is not None:  # a PRAGMA failed after connecting: do not leak the connection
+                conn.close()
             raise NodeError(f"cannot open {path}: {exc}") from None
         h = ctx.own(ConnectionHandle(conn, path))
         return {"connection": h, "path": path}

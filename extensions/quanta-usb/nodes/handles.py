@@ -26,6 +26,8 @@ class UsbHandle(Resource):
         with self.use():
             try:
                 return fn(self.dev, *args)
+            except ValueError as exc:  # a bad endpoint or argument: the device is fine
+                raise NodeError(f"{self}: {exc}") from None
             except self.backend.errors() as exc:
                 if self.backend.is_timeout(exc):
                     raise TimeoutError(str(exc)) from None
@@ -64,6 +66,8 @@ class HidHandle(Resource):
         with self.use():
             try:
                 return fn(self.dev, *args)
+            except ValueError as exc:  # a bad argument (hidapi raises ValueError for those too)
+                raise NodeError(f"{self}: {exc}") from None
             except self.backend.errors() as exc:
                 self.invalidate(f"device error: {exc}")
                 raise NodeError(f"{self}: {exc}") from None

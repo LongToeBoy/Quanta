@@ -8,10 +8,41 @@ from __future__ import annotations
 import fnmatch
 import os
 import shutil
+import uuid
+from pathlib import Path
 
 from quanta.sdk import Input, Node, NodeError, Output, Parameter
 
-from .common import CAT, os_error, path_input, path_param, resolve
+from .common import CAT, base_directory, os_error, path_input, path_param, resolve
+
+
+def _protected(ctx) -> list[Path]:
+    out = []
+    for f in (Path.home, Path.cwd, lambda: base_directory(ctx)):
+        try:
+            out.append(f().resolve())
+        except (OSError, RuntimeError):
+            pass
+    return out
+
+
+def refuse_protected(p: Path, ctx, action: str = "delete") -> None:
+    """Refuse to remove a filesystem root, the home folder, the working or base directory, or
+    any folder containing one of them (a typo like ``~`` or ``..`` must not wipe them)."""
+    r = p.resolve()
+    if r.anchor and r == Path(r.anchor):
+        raise NodeError(f"refusing to {action} a drive or filesystem root: {p}")
+    for q in _protected(ctx):
+        if r == q or r in q.parents:
+            raise NodeError(f"refusing to {action} {p}: it is or contains {q}")
+
+
+def _aside(p: Path) -> Path:
+    return p.with_name(f".{p.name}.quanta-old-{uuid.uuid4().hex[:8]}")
+
+
+def _remove(p: Path) -> None:
+    shutil.rmtree(p) if p.is_dir() and not p.is_symlink() else p.unlink()
 
 
 class FileExists(Node):
@@ -162,7 +193,20 @@ class FileCopy(_Transfer):
         src, dst = self._paths(inputs, ctx)
         try:
             if src.is_dir():
-                shutil.copytree(src, dst, dirs_exist_ok=self.parameters["overwrite"])
+                if dst.exists():  # replace the folder: copy next to it, then swap
+                    refuse_protected(dst, ctx, "replace")
+                    tmp = dst.with_name(f".{dst.name}.quanta-new-{uuid.uuid4().hex[:8]}")
+                    try:
+                        shutil.copytree(src, tmp)
+                    except OSError:
+                        shutil.rmtree(tmp, ignore_errors=True)
+                        raise
+                    old = _aside(dst)
+                    os.replace(dst, old)
+                    os.replace(tmp, dst)
+                    shutil.rmtree(old, ignore_errors=True)
+                else:
+                    shutil.copytree(src, dst)
             else:
                 shutil.copy2(src, dst)
         except OSError as exc:
@@ -178,10 +222,26 @@ class FileMove(_Transfer):
 
     def process(self, inputs, ctx):
         src, dst = self._paths(inputs, ctx)
+        old = None
         try:
-            if dst.exists():
-                shutil.rmtree(dst) if dst.is_dir() else dst.unlink()
-            shutil.move(str(src), str(dst))
+            if dst.exists():  # set the destination aside; restore it if the move fails
+                refuse_protected(dst, ctx, "replace")
+                old = _aside(dst)
+                os.replace(dst, old)
+            try:
+                shutil.move(str(src), str(dst))
+            except OSError:
+                if old is not None:
+                    if dst.exists():
+                        _remove(dst)
+                    os.replace(old, dst)
+                    old = None
+                raise
+            if old is not None:
+                try:
+                    _remove(old)
+                except OSError:
+                    pass
         except OSError as exc:
             raise os_error(exc, dst) from None
         return {"path": str(dst.resolve())}
@@ -207,8 +267,7 @@ class FileDelete(Node):
             if self.parameters["missing_ok"]:
                 return {"deleted": False}
             raise NodeError(f"does not exist: {p}")
-        if p.anchor and p.resolve() == type(p)(p.resolve().anchor):
-            raise NodeError(f"refusing to delete a drive or filesystem root: {p}")
+        refuse_protected(p, ctx)
         try:
             if p.is_dir() and not p.is_symlink():
                 shutil.rmtree(p) if self.parameters["recursive"] else p.rmdir()

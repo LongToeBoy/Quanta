@@ -42,6 +42,7 @@ node_modules/
 !/extensions/quanta-sqlite/
 !/extensions/quanta-serial/
 !/extensions/quanta-usb/
+!/extensions/quanta-network/
 /workflows/*
 !/workflows/demo-arithmetic.json
 !/workflows/demo-barrier-sync.json

@@ -91,8 +91,9 @@ class UsbOpen(Node):
                   "interface": Parameter("int", default=0, minimum=0, maximum=255),
                   "alternate_setting": Parameter("int", default=0, minimum=0, maximum=255),
                   "detach_kernel_driver": Parameter("bool", default=False),
-                  "timeout": Parameter("int", default=1000, minimum=0, maximum=600000, unit="ms",
-                                       description="default transfer timeout")}
+                  "timeout": Parameter("int", default=1000, minimum=1, maximum=600000, unit="ms",
+                                       description="default transfer timeout (libusb treats 0 as forever, "
+                                                   "so the minimum is 1)")}
 
     def process(self, inputs, ctx):
         p = self.parameters
@@ -101,6 +102,7 @@ class UsbOpen(Node):
             raise NodeError(f"no USB device matches (found {len(devs)})")
         dev, b = devs[p["index"]], backend.usb()
         i = p["interface"]
+        detached = claimed = False
         try:
             if p["configuration"]:
                 dev.set_configuration(p["configuration"])
@@ -109,7 +111,6 @@ class UsbOpen(Node):
                     dev.get_active_configuration()
                 except b.errors():
                     dev.set_configuration()
-            detached = False
             if p["detach_kernel_driver"]:
                 try:
                     if dev.is_kernel_driver_active(i):
@@ -118,9 +119,18 @@ class UsbOpen(Node):
                 except NotImplementedError:
                     pass
             b.claim(dev, i)
+            claimed = True
             if p["alternate_setting"]:
                 dev.set_interface_altsetting(i, p["alternate_setting"])
-        except b.errors() as exc:
+        except (*b.errors(), ValueError) as exc:
+            # undo what succeeded: no handle exists yet that could do it later
+            for undo in ((lambda: b.release(dev, i)) if claimed else None,
+                         (lambda: dev.attach_kernel_driver(i)) if detached else None,
+                         lambda: b.dispose(dev)):
+                try:
+                    undo and undo()
+                except Exception:  # noqa: BLE001
+                    pass
             raise NodeError(f"cannot open USB device 0x{dev.idVendor:04x}:0x{dev.idProduct:04x}: {exc} "
                             "(check permissions and that it uses a libusb-compatible driver)") from None
         h = ctx.own(UsbHandle(dev, i, f"{dev.idVendor:04x}:{dev.idProduct:04x}", detached, p["timeout"]))
@@ -154,7 +164,7 @@ def _endpoint(h: UsbHandle, ep: int, direction: str) -> int:
 
 
 def _timeout(h, t):
-    return h.timeout_ms if t < 0 else t
+    return max(1, h.timeout_ms if t < 0 else t)  # libusb: 0 would mean wait forever
 
 
 class UsbRead(Node):

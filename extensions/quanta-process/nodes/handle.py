@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import queue
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -70,13 +71,14 @@ class _Pipe:
     def _push(self, data: bytes) -> None:
         with self._lock:
             self.total += len(data)
-            if not self._subs:
-                self._backlog.append(data)
-                self._backlog_size += len(data)
-                while self._backlog_size > BACKLOG_LIMIT and len(self._backlog) > 1:
-                    self._backlog_size -= len(self._backlog.pop(0))
+            # Kept for readers that subscribe later (bounded): each reader gets all output that
+            # is still in the backlog, not only what arrives after it subscribed.
+            self._backlog.append(data)
+            self._backlog_size += len(data)
+            while self._backlog_size > BACKLOG_LIMIT and len(self._backlog) > 1:
+                self._backlog_size -= len(self._backlog.pop(0))
+                if not self._subs:
                     self.dropped += 1
-                return
             for q in self._subs:
                 self._put(q, data)
 
@@ -85,7 +87,6 @@ class _Pipe:
         with self._lock:
             for data in self._backlog:
                 self._put(q, data)
-            self._backlog, self._backlog_size = [], 0
             if self.eof:
                 self._put(q, EOF_MARK)
             self._subs.append(q)
@@ -136,14 +137,15 @@ class ProcessHandle(Resource):
                 raise NodeError(f"writing to {self} failed: {exc}") from None
 
     def stop(self, mode: str = "terminate", timeout: float = 2.0) -> int | None:
-        """Terminate (then kill after ``timeout``) or kill the process; returns its exit code."""
+        """Terminate (then kill after ``timeout``) or kill the process; returns its exit code.
+        Kill ends the whole process tree (children of a shell too)."""
         p = self.popen
         if p.poll() is None:
             try:
-                p.kill() if mode == "kill" else p.terminate()
+                kill_tree(p) if mode == "kill" else p.terminate()
                 p.wait(timeout)
             except subprocess.TimeoutExpired:
-                p.kill()
+                kill_tree(p)
                 try:
                     p.wait(timeout)
                 except subprocess.TimeoutExpired:
@@ -226,16 +228,36 @@ def build_cwd(params: dict, cwd_input) -> str | None:
     return cwd
 
 
+def kill_tree(p: subprocess.Popen) -> None:
+    """Kill the process and its descendants (a shell's children keep pipes open otherwise)."""
+    if p.poll() is not None:
+        return
+    try:
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True, timeout=5,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        else:
+            os.killpg(p.pid, signal.SIGKILL)  # popen() starts each process in its own group
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        p.kill()
+    except OSError:
+        pass
+
+
 def popen(cmd, shell: bool, cwd, env, stdin: bool, capture: bool = True) -> subprocess.Popen:
-    flags = 0
+    flags, posix = 0, {}
     if sys.platform == "win32":
         flags = subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        posix = {"start_new_session": True}
     try:
         return subprocess.Popen(cmd, shell=shell, cwd=cwd, env=env,
                                 stdin=subprocess.PIPE if stdin else subprocess.DEVNULL,
                                 stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
                                 stderr=subprocess.PIPE if capture else subprocess.DEVNULL,
-                                creationflags=flags, bufsize=0)
+                                creationflags=flags, bufsize=0, **posix)
     except FileNotFoundError:
         raise NodeError(f"executable not found: {cmd if shell else cmd[0]}") from None
     except OSError as exc:

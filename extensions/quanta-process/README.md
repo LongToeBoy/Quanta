@@ -29,9 +29,11 @@ off; a `null` value removes a variable) are inputs or parameters.
 
 ## Output buffering
 
-stdout and stderr are read from the moment the process starts. Up to 4 MB is kept until the
-first reader subscribes; each reader then has a bounded queue, and when it falls behind the
-oldest chunks are dropped and counted (`dropped_chunks`).
+stdout and stderr are read from the moment the process starts. The most recent 4 MB are kept
+and replayed to every reader when it subscribes, so a second reader also sees earlier output;
+each reader then has a bounded queue, and when it falls behind the oldest chunks are dropped and
+counted (`dropped_chunks`). Kill (Stop Process, `on_stop = kill`, Execute Command timeouts and
+cancellation) ends the whole process tree, including the children of a shell.
 
 ## Limitations
 

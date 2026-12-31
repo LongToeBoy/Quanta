@@ -65,6 +65,8 @@ class SerialHandle(Resource):
         self.bytes_read += len(data)
         return data
 
+    release_waits_for_use = False  # closing the port is how pyserial aborts a blocked read
+
     def interrupt(self) -> None:
         try:
             self.port.cancel_read()

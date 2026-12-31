@@ -22,9 +22,9 @@ QUANTA process. The SQLite extension follows the same rule.
 | File Information | `quanta.files.info` | size, modified, created, name, suffix |
 | Directory List | `quanta.files.list_directory` | glob `pattern`, `recursive`, files/directories filter, hidden entries, `max_entries` (then `truncated`) |
 | Directory Create | `quanta.files.create_directory` | `parents`, `exist_ok` |
-| File Copy | `quanta.files.copy` | files (with timestamps) or folders; refuses to overwrite unless `overwrite` |
+| File Copy | `quanta.files.copy` | files (with timestamps) or folders; refuses to overwrite unless `overwrite`, and with `overwrite` a folder is replaced, not merged |
 | File Move | `quanta.files.move` | destructive; see below |
-| File Delete | `quanta.files.delete` | destructive; folders need `recursive`; refuses filesystem roots |
+| File Delete | `quanta.files.delete` | destructive; folders need `recursive`; refuses filesystem roots, the home, working and base folders and any folder that contains them |
 | Path Join / Path Split | `quanta.files.path_join` / `path_split` | pure string operations |
 | File Watch | `quanta.files.watch` | streaming; events `created`, `modified`, `deleted`, `changed` |
 

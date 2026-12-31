@@ -1,0 +1,13 @@
+[extension]
+id = "quanta.network"
+name = "QUANTA network"
+version = "0.1.0"
+author = "QUANTA"
+description = "Persistent networking: TCP client and server, UDP, WebSocket client and server, an HTTP listener with per-request response contexts, and MQTT. Servers bind to localhost unless configured otherwise. TCP and UDP need only the standard library; WebSockets, HTTP and MQTT import their libraries when used."
+license = "MIT"
+repository = ""
+quanta = ">=0.1,<0.2"
+entry = "__init__:register"
+python_dependencies = ["websockets>=13", "h11>=0.14", "paho-mqtt>=2.0"]
+requires = {}
+capabilities = ["network"]

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 
 from quanta.sdk import Input, Node, NodeError, Output, Parameter
 
@@ -76,10 +77,17 @@ class _Write(Node):
                 with open(p, mode) as f:
                     f.write(data)
             else:  # atomic: write a temporary file next to it, then replace
-                tmp = p.with_name(f".{p.name}.quanta-tmp")
-                with open(tmp, "wb") as f:
-                    f.write(data)
-                os.replace(tmp, p)
+                fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=f".{p.name}.", suffix=".quanta-tmp")
+                try:
+                    with os.fdopen(fd, "wb") as f:
+                        f.write(data)
+                    os.replace(tmp, p)
+                except BaseException:
+                    try:
+                        os.unlink(tmp)
+                    except OSError:
+                        pass
+                    raise
             size = p.stat().st_size
         except OSError as exc:
             raise os_error(exc, p) from None
