@@ -32,6 +32,7 @@ from quanta.runtime.trust import TrustStore
 from quanta.sdk.node import Node, NodeError
 from quanta.sdk.resources import ResourceScope
 from quanta.types.registry import TypeRegistry
+from quanta.types.codec import ValueCodec
 from quanta.types.values import Event, Meta
 
 log = logging.getLogger("quanta.engine")
@@ -205,6 +206,7 @@ class _NodeRT:
         self.publish_connected = False
         self.auto_override = t.get("auto")
         self.auto = "never"
+        self.waiting = False  # a source inside SourceContext.wait_for(): no proposal expected
         self.busy = t.get("busy", "queue")
         self.queue_size = int(t.get("queue_size", 16))
         self.max_parallel = int(t.get("max_parallel", 1)) if self.busy == "parallel" else 1
@@ -342,6 +344,7 @@ class Run:
         self._setup_ctx: dict[str, ActivationContext] = {}
         # Live resources owned by nodes of this run; closed in close() after teardown.
         self.resources = ResourceScope()
+        self.codec = ValueCodec(engine.types)  # ctx.codec: registered serializers, no pickle
         self._stats_dirty: set[str] = set()
         self._executed = False
         self._closed = False
@@ -493,7 +496,7 @@ class Run:
     def _ctx_kw(self, r: _NodeRT) -> dict:
         return {"run_id": self.id, "node_id": r.id, "secrets": self.engine.secrets, "emit_event": self._emit,
                 "is_cancelled": lambda: self._cancelled, "counters": r.stats.counters,
-                "settings": self.workflow.settings, "resources": self.resources}
+                "settings": self.workflow.settings, "resources": self.resources, "codec": self.codec}
 
     async def _call(self, inst: Node, method: str, *args: Any) -> Any:
         fn = getattr(inst, method)
@@ -613,6 +616,8 @@ class Run:
                                 if r.cls.streaming else None,
                                 **self._ctx_kw(r))
         st = r.stats
+        if r.waiting:  # an event for a waiting source: expect its next proposal (or another wait)
+            r.waiting = False
         self._set_state(r, NodeState.RUNNING)
         st.last_started = time.time()
         self._record(r, "inputs", r.cls.inputs, act.inputs, act.metas)
@@ -844,7 +849,8 @@ class Run:
     async def _source_task(self, r: _NodeRT) -> None:
         emit = (lambda *a: self._source_emit_det(r, *a)) if self.mode == "deterministic" else \
             (lambda *a: self._source_emit_rt(r, *a))
-        ctx = SourceContext(emit=emit, **self._ctx_kw(r))
+        waiting = (lambda w, _r=r: self._set_waiting(_r, w)) if self.mode == "deterministic" else None
+        ctx = SourceContext(emit=emit, set_waiting=waiting, **self._ctx_kw(r))
         self._set_state(r, NodeState.RUNNING)
         r.stats.last_started = time.time()
         error: BaseException | None = None
@@ -908,6 +914,12 @@ class Run:
                 await self._admit_rt(a)
 
     # ===== deterministic mode =====
+    def _set_waiting(self, r: _NodeRT, waiting: bool) -> None:
+        """A source waits for an event (or stops waiting): while it waits, the merge does not
+        hold the other sources back for its next proposal."""
+        r.waiting = waiting
+        self._wake.set()
+
     async def _source_emit_det(self, r: _NodeRT, outputs: dict, events: dict, t, tick, domain) -> None:
         if self._cancelled:
             raise asyncio.CancelledError()
@@ -1036,7 +1048,8 @@ class Run:
         await self._settle(start)
         self._start_sources()
         while not self._cancelled:
-            live = [n for n, t in self._src_tasks.items() if n not in self._src_finished and not t.done()]
+            live = [n for n, t in self._src_tasks.items()
+                    if n not in self._src_finished and not t.done() and not self.rt[n].waiting]
             if not self._external and any(n not in self._proposals for n in live):
                 self._wake.clear()
                 await self._wake.wait()

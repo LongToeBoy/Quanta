@@ -19,6 +19,8 @@ class Harness:
         self.fired: list[tuple[str, object]] = []
         self.fired_kw: list[dict] = []
         self.resources = ResourceScope()  # what the node owns; close() releases it
+        from quanta.types.codec import ValueCodec
+        self.codec = ValueCodec(app.types)
         if not inspect.iscoroutinefunction(self.node.setup):
             self.node.setup(self._ctx(None, "setup", None, None, None, None))
         self.node.reset()
@@ -29,7 +31,8 @@ class Harness:
                                         for k, v in (metas or {}).items()},
                                  time=time, domain=domain, tick=tick, cause_seq=None, run_id="t",
                                  node_id="n", secrets=None, emit_event=lambda e: None,
-                                 is_cancelled=lambda: False, counters=self.counters, resources=self.resources)
+                                 is_cancelled=lambda: False, counters=self.counters, resources=self.resources,
+                                 codec=self.codec)
 
     def close(self) -> None:
         """Teardown (sync hooks only) and release owned resources, like the end of a run."""

@@ -48,7 +48,10 @@ class VirtualClock(Node):
     ``advance`` (payload: virtual seconds; the next tick comes that much after the last one),
     ``advance_to`` (payload: a virtual timestamp, not before the last tick), ``reset`` (back to
     index 0 at ``start``) and ``set_rate``. A paused or waiting clock keeps virtual time standing
-    still, and keeps the run alive: set ``count``, ``idle_timeout`` or stop the run."""
+    still and does not hold other virtual sources back. In realtime mode, or with
+    ``until = cancelled``, it keeps the run alive (end it with ``count``, ``idle_timeout`` or by
+    stopping the run); in a deterministic run that waits for quiescence, the run ends when every
+    source waits and nothing else is pending."""
     identifier = "quanta.timing.virtual_clock"
     display_name = "Virtual Clock"
     category = CAT
@@ -140,9 +143,8 @@ class VirtualClock(Node):
             idle = p["idle_timeout"] or None
             while not self._due():
                 self._wake.clear()
-                try:
-                    await asyncio.wait_for(self._wake.wait(), idle)
-                except asyncio.TimeoutError:
+                # wait_for: in deterministic mode a paused clock does not hold other sources back
+                if not await ctx.wait_for(self._wake, idle):
                     ctx.count("idle_timeouts")
                     return
             if self._reset:

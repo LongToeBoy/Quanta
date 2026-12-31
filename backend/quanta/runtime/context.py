@@ -11,15 +11,17 @@ from quanta.types.values import Event, Meta
 
 if TYPE_CHECKING:
     from quanta.runtime.secrets import SecretStore
+    from quanta.types.codec import ValueCodec
     from quanta.sdk.resources import Resource, ResourceScope
 
 
 class _BaseContext:
     def __init__(self, *, run_id: str, node_id: str, secrets: "SecretStore", emit_event: Callable[[dict], None],
                  is_cancelled: Callable[[], bool], counters: dict[str, int], settings: dict | None = None,
-                 resources: "ResourceScope | None" = None) -> None:
+                 resources: "ResourceScope | None" = None, codec: "ValueCodec | None" = None) -> None:
         self.run_id = run_id
         self._resources = resources
+        self._codec = codec
         self.node_id = node_id
         self.settings = settings or {}
         self._secrets = secrets
@@ -31,6 +33,19 @@ class _BaseContext:
     @property
     def cancelled(self) -> bool:
         return self._is_cancelled()
+
+    @property
+    def codec(self) -> "ValueCodec":
+        """Encode and decode values as JSON-safe data through the registered type serializers
+        (``codec.encode(value, type_id=None)``, ``codec.decode(data)``). Never unpickles."""
+        if self._codec is None:
+            from quanta.types.builtin import register_builtin_types
+            from quanta.types.codec import ValueCodec
+            from quanta.types.registry import TypeRegistry
+            reg = TypeRegistry()  # outside a run (unit tests): built-in types only
+            register_builtin_types(reg)
+            self._codec = ValueCodec(reg)
+        return self._codec
 
     def secret(self, name: str) -> str:
         return self._secrets.get(name)
@@ -103,9 +118,31 @@ class ActivationContext(_BaseContext):
 class SourceContext(_BaseContext):
     """Context for a source's long-running ``generate()``."""
 
-    def __init__(self, *, emit: Callable[..., Any], **kw: Any) -> None:
+    def __init__(self, *, emit: Callable[..., Any], set_waiting: Callable[[bool], None] | None = None,
+                 **kw: Any) -> None:
         super().__init__(**kw)
         self._emit = emit
+        self._set_waiting = set_waiting
+
+    async def wait_for(self, event: asyncio.Event, timeout: float | None = None) -> bool:
+        """Wait until ``event`` is set, typically by this node's ``process()`` handling a control
+        event (resume, step, a clock tick). Returns False after ``timeout`` seconds.
+
+        Use this, not a bare ``event.wait()``, whenever a source pauses for input. In
+        deterministic mode the engine otherwise holds every other source back until this one
+        proposes its next emission; a waiting source is skipped instead, and the engine expects
+        its next proposal (or another wait) after the next event delivered to it. A run whose
+        sources all wait, with nothing else pending, is quiescent."""
+        if self._set_waiting is not None:
+            self._set_waiting(True)
+        try:
+            await asyncio.wait_for(event.wait(), timeout)
+            return True
+        except asyncio.TimeoutError:
+            return False
+        finally:
+            if self._set_waiting is not None:
+                self._set_waiting(False)
 
     async def emit(self, outputs: dict[str, Any] | None = None, events: dict[str, Any] | list[str] | None = None, *,
                    time: float | None = None, tick: int | None = None, domain: str | None = None) -> None:

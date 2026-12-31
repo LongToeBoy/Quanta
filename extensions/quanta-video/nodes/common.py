@@ -98,7 +98,15 @@ FRAME_TYPE = TypeDef(
     FRAME, "Video frame", "#00838f",
     "An image (read-only uint8 NumPy array, BGR, RGB or gray) with time, sequence and frame index.",
     validator=lambda v: isinstance(v, VideoFrame), metadata=lambda f: f.describe(),
-    preview=lambda f: {"kind": "text", "text": repr(f)})
+    preview=lambda f: {"kind": "text", "text": repr(f)},
+    # the image stays inside the dict; the value codec encodes it as a NumPy array
+    serialize=lambda f: {"image": f.image, "color": f.color, "time": f.time, "sequence": f.sequence,
+                         "index": f.index, "dropped": f.dropped, "fps": f.fps, "position": f.position,
+                         "source": f.source},
+    deserialize=lambda d: make_frame(d["image"], d.get("color", "bgr"), time=d.get("time"),
+                                     sequence=int(d.get("sequence", 0)), index=int(d.get("index", 0)),
+                                     dropped=int(d.get("dropped", 0)), fps=d.get("fps"),
+                                     position=d.get("position"), source=d.get("source")))
 
 FRAME_INPUTS = {"frame": Input(FRAME, optional=True),
                 "image": Input(ARRAY, "(height, width[, 3]) uint8; treated as BGR unless color is set",

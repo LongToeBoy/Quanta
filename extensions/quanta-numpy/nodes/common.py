@@ -41,6 +41,10 @@ def _serialize(a: np.ndarray):
     if a.dtype.kind not in "biufc":
         raise TypeError(f"arrays of dtype {a.dtype} cannot be serialized")
     out = {"dtype": str(a.dtype), "shape": list(a.shape)}
+    if a.size > 64:  # large arrays (audio, images): raw little-endian bytes, base64 in JSON
+        le = a.astype(a.dtype.newbyteorder("<"), copy=False)
+        out["bytes"] = np.ascontiguousarray(le).tobytes()
+        return out
     if a.dtype.kind == "c":
         out.update(real=a.real.ravel().tolist(), imag=a.imag.ravel().tolist())
     else:
@@ -49,6 +53,15 @@ def _serialize(a: np.ndarray):
 
 
 def _deserialize(d):
+    if "bytes" in d:
+        dt = np.dtype(d["dtype"])
+        if dt.kind not in "biufc":
+            raise ValueError(f"dtype {dt} is not allowed")
+        raw = d["bytes"]
+        if not isinstance(raw, (bytes, bytearray)):
+            raise ValueError("bytes: expected binary data")
+        a = np.frombuffer(bytes(raw), dtype=dt.newbyteorder("<")).astype(dt, copy=False)
+        return a.reshape(d["shape"])  # read-only, like other shared arrays
     if "real" in d:
         a = np.asarray(d["real"], dtype=np.float64) + 1j * np.asarray(d["imag"], dtype=np.float64)
         return a.astype(d["dtype"]).reshape(d["shape"])

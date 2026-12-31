@@ -141,9 +141,16 @@ independent domains.
 **Virtual time versus accelerated time.** Virtual Clock and Step Clock are virtual sources
 with control events (`pause`, `resume`, `step`, `advance`, `advance_to`, `reset`,
 `set_rate`). In deterministic mode each emit returns only after its consequences are
-processed, so the next tick never overtakes downstream work, asynchronous nodes included; this
-needed no core change, because a source's `process()` (control events) and `generate()` share
-the event loop. Accelerated Clock is a realtime source: it emits accelerated virtual
+processed, so the next tick never overtakes downstream work, asynchronous nodes included. A
+source's `process()` (control events) and `generate()` share the event loop, so they share state
+without locks. One core addition was needed: `await ctx.wait_for(asyncio_event, timeout)`.
+In deterministic mode the scheduler picks the earliest proposed emission and holds every source
+back until all live sources have proposed one, so a paused clock waiting on a plain
+`asyncio.Event` would hold back all other sources forever (and `run_sync` would never return).
+A source inside `wait_for` is marked waiting and skipped; when an event is delivered to it the
+mark is cleared and the scheduler expects its next proposal again. A run whose sources all
+wait, with nothing pending, is quiescent and ends (unless `until = cancelled`). Replay in
+`quanta.recording` uses the same mechanism for pause and single steps. Accelerated Clock is a realtime source: it emits accelerated virtual
 timestamps on a fast wall-clock schedule and does not wait for downstream work. For
 completion-driven advancement wire the last node's `@done` to Step Clock's `step`, or to
 Accelerated Clock's `ack` with `sync = ack`. Validation reports such loops as `event_cycle`

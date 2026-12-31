@@ -72,7 +72,13 @@ BLOCK_TYPE = TypeDef(
     "Audio frames with sample rate, time, sequence and frame index. samples is a read-only "
     "NumPy array of shape (frames, channels).",
     validator=lambda v: isinstance(v, AudioBlock), metadata=lambda b: b.describe(),
-    preview=lambda b: {"kind": "text", "text": repr(b)})
+    preview=lambda b: {"kind": "text", "text": repr(b)},
+    # the samples array stays inside the dict; the value codec encodes it as a NumPy array
+    serialize=lambda b: {"samples": b.samples, "sample_rate": b.sample_rate, "time": b.time,
+                         "sequence": b.sequence, "frame": b.frame, "dropped": b.dropped},
+    deserialize=lambda d: make_block(d["samples"], int(d["sample_rate"]), time=d.get("time"),
+                                     sequence=int(d.get("sequence", 0)), frame=int(d.get("frame", 0)),
+                                     dropped=int(d.get("dropped", 0))))
 
 BLOCK_INPUTS = {"block": Input(BLOCK, optional=True),
                 "samples": Input(ARRAY, "(frames, channels) or (frames,); needs sample_rate", optional=True)}

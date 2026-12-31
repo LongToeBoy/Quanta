@@ -318,6 +318,12 @@ source fires `@done`; when it raises, it fails and fires `@error`. Sources recei
 inputs. Long-running sources should stop when `context.cancelled` becomes true. Never block
 inside `generate()`; use `await asyncio.to_thread(...)` for blocking calls.
 
+A source that pauses until a control event arrives (pause/resume, single steps) must wait with
+`await context.wait_for(asyncio_event, timeout=None)`, which returns False after `timeout`
+seconds. Set the event from `process()`, which handles the source's event inputs on the same
+event loop. In deterministic mode a waiting source does not hold other sources back; a bare
+`await event.wait()` would (see docs/TIMING.md §5). Virtual Clock and Replay are examples.
+
 ### 6.7 Metadata
 
 Every published value carries metadata (`seq`, `time`, `domain`, `tick`, `source`, `cause`),
@@ -343,6 +349,7 @@ Both have:
 | `log(message, level="info")` | Log and send a `node_log` event to observers (the UI). |
 | `progress(fraction=None, message=None)` | Send a `node_progress` event. |
 | `show(kind, data)` | Send bounded, JSON-friendly display data (`node_display`), for example `show("text", {"text": "..."})`. |
+| `codec` | A `ValueCodec` over the run's type registry: `encode(value, type_id=None)` gives JSON-safe data, `decode(data)` restores it (see §10.1). |
 
 `ActivationContext` only:
 
@@ -356,6 +363,8 @@ Both have:
 
 `SourceContext` only: `await emit(outputs=None, events=None, *, time=None, tick=None,
 domain=None)`. `events` is a list of event output names or a dict of name to payload.
+`await wait_for(asyncio_event, timeout=None)` waits for a control event without holding other
+sources back in deterministic mode (§6.6).
 `domain` defaults to the source's node id.
 
 `log`, `progress`, `show` and `count` may be called from a worker thread
@@ -753,7 +762,7 @@ class IntervalWidth(Node):
 | `constraint_checker(out_constraints, in_constraints) -> str or None` | at connection check | Custom constraint matching; return a reason to refuse. |
 | `metadata(value) -> dict` | on every activation while inspection is on (the default) | Extra inspector fields. The engine already reads `shape`, `dtype` and `device` attributes. Exceptions are caught. |
 | `preview(value) -> dict` | on every activation while inspection is on | Bounded preview such as `{"kind": "text", "text": ...}`. Without one, a truncated `repr()` is shown. Exceptions are caught. |
-| `serialize`, `deserialize` | not yet called by the core | Declare them for future persistence; `serializable` is reported to the UI. |
+| `serialize`, `deserialize` | `ValueCodec` (recordings, `context.codec`) | Turn a value into JSON-friendly data and back; see §10.1. `serializable` is reported to the UI. |
 
 `api.register_compatibility("acme.examples.interval", "other.ext.range")` lets an interval
 flow unchanged into another extension's input type when the values really are compatible.
@@ -1186,6 +1195,36 @@ preview for every input and output, and validates every output. Validators, `met
 `preview` therefore run on hot paths: keep them O(1), never copy data to the host or
 synchronize a device in them, and give objects with an expensive `repr()` a `preview`.
 
+### 10.1 Serialization
+
+Values never cross a process boundary on their own, but recordings (`quanta.recording`) and
+other persistence need them as data. `quanta.sdk.ValueCodec` (also `context.codec`, bound to
+the run's types) does this safely, through the type registry only:
+
+* JSON-native values (None, bool, int, str, finite floats, lists, dictionaries with string
+  keys) are stored as they are; NumPy scalars become plain numbers; tuples become lists.
+* Non-finite floats, bytes and dictionaries with non-string keys (or keys starting with `$`)
+  are tagged (`{"$f": "nan"}`, `{"$bytes": base64}`, `{"$map": [[k, v], ...]}`).
+* A value of a registered type with `serialize` becomes `{"$type": id, "value": data}`. The
+  declared port type is tried first, then the most specific type whose validator accepts the
+  value. Plain lists and dictionaries are never matched against types.
+* `decode` only calls registered `deserialize` functions. Nothing is imported or unpickled
+  from the data; unknown tags and unknown types raise `CodecError`, as do live resources and
+  values without a serializer. Nesting deeper than 64 levels is refused.
+
+Conventions for `serialize`:
+
+* Return JSON-friendly data. It may contain other serializable values (an array inside a
+  dictionary, for example): the codec encodes them recursively, so a composite type does not
+  re-implement its parts. The built-in `core.event` and `core.file`, `quanta.numpy.array`
+  (dtype, shape, little-endian bytes above 64 elements), `quanta.audio.block` and
+  `quanta.video.frame` are examples.
+* `deserialize` receives decoded data, so nested values are already objects again. Validate
+  it: it may come from an untrusted file. Rebuild through the same constructor the nodes use,
+  so invariants (read-only arrays, shapes) hold.
+* Do not register `serialize` for handles or other live state (`Resource` subclasses are
+  refused anyway). A recorder counts such values as unserializable and skips them.
+
 **Reloading.** Disabling an extension removes its registrations, but its Python modules stay
 imported. Re-enabling imports them fresh, so value classes from before are different classes.
 Compiled extension modules cannot be unloaded at all. Changing code or packages that are
@@ -1345,6 +1384,7 @@ Import only these names from `quanta.sdk`:
 | `PortSpec`, `InterfaceError`, `parse_interface` | per-instance (dynamic) interfaces, see section 15 |
 | `Resource`, `ResourceClosed`, `ResourceBusy`, `resource_type` | live handles and their types, see section 17 |
 | `Stream`, `StreamContext` | background streams of `streaming` nodes, see section 17 |
+| `ValueCodec`, `CodecError` | safe JSON encoding of values through registered serializers, see section 10.1 |
 
 Everything else (`quanta.engine`, `quanta.registry`, `quanta.extensions.*`, `quanta.app`, the
 `staged_*` attributes of `ExtensionAPI`, private context attributes) is internal and may

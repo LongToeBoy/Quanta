@@ -1,0 +1,12 @@
+[extension]
+id = "quanta.recording"
+name = "QUANTA recording"
+version = "0.1.0"
+author = "QUANTA"
+description = "Data recording and replay: Recorder (any number of channels, timestamps, chunked JSON Lines storage with optional gzip, explicit start, stop and flush, record, byte and dropped counts), Replay (original timing, faster or slower playback, as fast as possible, single steps, external clock control, seeking, looping; deterministic virtual time), Recording Info, Recording Seek (random access by position) and Recording Export (CSV, JSON Lines, JSON). Values are stored through registered type serializers; nothing is pickled, so recordings from untrusted sources are safe to load."
+license = "MIT"
+repository = ""
+quanta = ">=0.1,<0.2"
+entry = "__init__:register"
+python_dependencies = []
+capabilities = ["filesystem"]

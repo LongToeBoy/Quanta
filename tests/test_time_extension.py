@@ -264,3 +264,19 @@ def test_scheduled_event(app):
     assert h.node._daily(noon) == datetime(2024, 5, 2, 5, 30, tzinfo=timezone.utc).timestamp()
     with pytest.raises(Exception, match="HH:MM"):
         Harness(app, T + "schedule", mode="daily", at="noon").node._daily(noon)
+
+
+def test_waiting_source_does_not_block_other_sources(app):
+    """Deterministic merge: a paused Virtual Clock waits (SourceContext.wait_for) without
+    holding back another virtual source; the run ends quiescent once only waiting sources remain."""
+    seen = []
+    _sink(app, seen)
+    w = wf([("paused", C + "virtual_clock", {"count": 0, "autostart": False}),
+            ("c", C + "virtual_clock", {"count": 4}), ("s", "tests.time_sink", {})], [("c.index", "s.value")])
+    res = app.run_sync(w)
+    assert res.status == "completed" and res.mode == "deterministic", res
+    assert [v for v, _ in seen] == [0, 1, 2, 3]
+    seen.clear()
+    w = wf([("c", C + "step_clock", {"count": 0}), ("s", "tests.time_sink", {})], [("c.index", "s.value")])
+    res = app.run_sync(w)  # first tick, then nothing can step it: quiescent instead of hanging
+    assert res.status == "completed" and [v for v, _ in seen] == [0]
