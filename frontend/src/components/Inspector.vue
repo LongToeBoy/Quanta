@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { ParamDef } from '../types'
-import { CONTROL_IN, useCatalog } from '../stores/catalog'
+import type { Conflict, ParamDef, PortSpec } from '../types'
+import { api } from '../api'
+import { CONTROL_IN, SUBGRAPH, useCatalog } from '../stores/catalog'
 import { useWorkflow } from '../stores/workflow'
 import { useRuntime } from '../stores/runtime'
+import ParamField from './ParamField.vue'
+import PortEditor from './PortEditor.vue'
+import SubgraphPanel from './SubgraphPanel.vue'
 
 const emit = defineEmits<{ focus: [id: string] }>()
 const catalog = useCatalog()
@@ -13,10 +17,62 @@ const runtime = useRuntime()
 const inst = computed(() => workflow.instance(workflow.selected))
 const def = computed(() => (inst.value ? catalog.byId.get(inst.value.type) : undefined))
 const issues = computed(() => (inst.value ? workflow.issuesByNode.get(inst.value.id) ?? [] : workflow.report.issues))
-const st = computed(() => (inst.value ? runtime.stats[inst.value.id] : undefined))
-const pub = computed(() => (inst.value ? runtime.published[inst.value.id] : undefined))
+const key = computed(() => (inst.value ? workflow.flatId(inst.value.id) : ''))
+const st = computed(() => (inst.value ? runtime.stats[key.value] : undefined))
+const pub = computed(() => (inst.value ? runtime.published[key.value] : undefined))
+const grp = computed(() => workflow.group(workflow.selected))
+const isSub = computed(() => inst.value?.type === SUBGRAPH)
+const subDef = computed(() => (isSub.value ? workflow.meta.subgraphs?.[inst.value!.subgraph ?? ''] : undefined))
+const structural = computed(() => workflow.isStructural(inst.value))
+
+// ----- dynamic interface (e.g. Python Code) -----
+const dynamic = computed(() => !structural.value && !!def.value?.dynamic_interface && Object.values(def.value.dynamic_interface).some(Boolean))
+const currentPorts = computed<PortSpec[]>(() => inst.value?.interface ?? def.value?.default_interface ?? [])
+const conflicts = ref<Conflict[] | null>(null)
+const ifaceBusy = ref(false)
+const ifaceError = ref<string | null>(null)
+watch(() => workflow.selected, () => { conflicts.value = null; ifaceError.value = null })
+async function applyPorts(ports: PortSpec[], disconnect: boolean) {
+  if (!inst.value) return
+  const id = inst.value.id
+  ifaceBusy.value = true
+  ifaceError.value = null
+  try {
+    const r = await api.editInterface(workflow.toDoc(), id, ports, disconnect ? 'disconnect' : 'reject', workflow.container)
+    if (r.applied) {
+      conflicts.value = null
+      workflow.applyDoc(r.workflow)
+      workflow.selected = id
+    } else conflicts.value = r.conflicts
+  } catch (e: any) { ifaceError.value = e.message } finally { ifaceBusy.value = false }
+}
+async function useTemplate() {
+  if (!inst.value || !def.value) return
+  const id = inst.value.id
+  try {
+    const r = await api.template(def.value.identifier, inst.value.interface ?? null)
+    if (!r.parameters) return
+    const overwrites = Object.keys(r.parameters).filter((k) => inst.value!.parameters[k] !== undefined)
+    if (overwrites.length && !confirm(`Replace ${overwrites.join(', ')} with a template for the current ports?`)) return
+    for (const [k, v] of Object.entries(r.parameters)) workflow.setParam(id, k, v)
+  } catch (e: any) { ifaceError.value = e.message }
+}
+
+// ----- subgraph instance: exposed parameters -----
+const exposed = computed(() => {
+  const d = subDef.value
+  if (!d) return []
+  const inner = workflow.defNodes(inst.value!.subgraph!)
+  return d.parameters.map((x) => {
+    const n = (inner.length ? inner : d.nodes).find((m) => m.id === x.node)
+    const pd = n ? catalog.byId.get(n.type)?.parameters.find((q) => q.name === x.parameter) : undefined
+    const base: ParamDef = pd ?? { name: x.parameter, display_name: x.parameter, type: 'str', default: undefined, description: '' }
+    const innerValue = n?.parameters?.[x.parameter]
+    return { name: x.name, label: x.display_name || x.name, def: { ...base, default: innerValue ?? base.default, description: x.description || base.description } }
+  })
+})
 const running = computed(() => runtime.status === 'running')
-const triggerPorts = computed(() => [...CONTROL_IN, ...(def.value?.event_inputs ?? []).map((p) => p.name)])
+const triggerPorts = computed(() => [...CONTROL_IN, ...(inst.value ? workflow.portsOf(inst.value).event_inputs : []).map((p) => p.name)])
 const triggerPort = ref('@exec')
 watch(() => workflow.selected, () => { triggerPort.value = '@exec' })
 
@@ -37,15 +93,10 @@ function value(p: ParamDef) {
 }
 function isSet(p: ParamDef) { return inst.value?.parameters?.[p.name] !== undefined }
 
-function setParam(p: ParamDef, raw: unknown) {
+function setParam(p: ParamDef, v: unknown) {
   if (!inst.value) return
-  let v: unknown = raw
-  if (p.type === 'int') v = raw === '' ? undefined : parseInt(String(raw), 10)
-  else if (p.type === 'float') v = raw === '' ? undefined : parseFloat(String(raw))
-  else if (p.type === 'choice' && p.choices) v = p.choices.find((c) => String(c) === raw) ?? raw
-  if (v === undefined || (typeof v === 'number' && Number.isNaN(v))) { workflow.resetParam(inst.value.id, p.name); return }
   workflow.setParam(inst.value.id, p.name, v)
-  if (running.value && p.runtime_mutable) runtime.setParameter(inst.value.id, p.name, v)
+  if (running.value && p.runtime_mutable) runtime.setParameter(key.value, p.name, v)
 }
 
 function timing(key: string) { return (inst.value?.timing ?? {})[key] as any }
@@ -90,8 +141,35 @@ function displayText(d: { kind: string; data: any }) {
 
 <template>
   <div class="insp">
+    <!-- visual group -->
+    <template v-if="grp">
+      <h3>Group</h3>
+      <p class="muted small">Groups only arrange the canvas; they do not change how the workflow runs.</p>
+      <label class="f">Name <input :value="grp.name" @input="workflow.updateGroup(workflow.selected!, { name: ($event.target as HTMLInputElement).value })" /></label>
+      <label class="f">Color <input type="color" :value="grp.color" @input="workflow.updateGroup(workflow.selected!, { color: ($event.target as HTMLInputElement).value })" /></label>
+      <p class="muted small">{{ grp.nodes.length }} node(s). Drag the header to move them together; drag the corner to resize.</p>
+      <div class="actions"><button @click="workflow.removeGroup(workflow.selected!)">Ungroup</button></div>
+    </template>
+
+    <!-- open subgraph definition -->
+    <template v-else-if="!inst && workflow.container">
+      <h3>Subgraph: {{ workflow.containerDef?.name }}</h3>
+      <p class="muted mono small">{{ workflow.container }}</p>
+      <div class="row"><button @click="workflow.exitTo(workflow.path.length - 1)">Back to parent</button></div>
+      <SubgraphPanel :def-id="workflow.container" />
+      <h4>Validation</h4>
+      <p v-if="!workflow.issuesByNode.size" class="muted">No issues inside this subgraph.</p>
+      <ul class="issues">
+        <template v-for="[n, list] in workflow.issuesByNode" :key="n">
+          <li v-for="(i, k) in list" :key="k" :class="i.severity" @click="emit('focus', n)">
+            <span class="code mono">{{ i.code }}</span> {{ i.message }} <span class="muted"> ({{ n }})</span>
+          </li>
+        </template>
+      </ul>
+    </template>
+
     <!-- workflow -->
-    <template v-if="!inst">
+    <template v-else-if="!inst">
       <h3>Workflow</h3>
       <label class="f">Name <input v-model="workflow.meta.name" /></label>
       <label class="f">Id <input v-model="workflow.meta.id" class="mono" /></label>
@@ -117,9 +195,9 @@ function displayText(d: { kind: string; data: any }) {
     <!-- node -->
     <template v-else>
       <h3>{{ inst.title || def?.display_name || inst.type }}</h3>
-      <p class="muted mono small">{{ inst.id }} : {{ inst.type }}{{ def ? ` v${def.version}` : '' }}</p>
+      <p class="muted mono small">{{ inst.id }} : {{ isSub ? `subgraph ${inst.subgraph}` : inst.type }}{{ def && !structural ? ` v${def.version}` : '' }}</p>
       <p v-if="def?.description" class="desc">{{ def.description }}</p>
-      <p v-if="!def" class="err">This node type is not installed. It is kept in the workflow as a placeholder.</p>
+      <p v-if="!def && !isSub" class="err">This node type is not installed. It is kept in the workflow as a placeholder.</p>
       <label class="f">Title <input :value="inst.title ?? ''" :placeholder="def?.display_name" @input="inst.title = ($event.target as HTMLInputElement).value || undefined" /></label>
       <label class="row"><input type="checkbox" :checked="!!inst.disabled" @change="inst.disabled = ($event.target as HTMLInputElement).checked || undefined" /> Disabled</label>
 
@@ -127,25 +205,39 @@ function displayText(d: { kind: string; data: any }) {
         <li v-for="(i, k) in issues" :key="k" :class="i.severity"><span class="code mono">{{ i.code }}</span> {{ i.message }}</li>
       </ul>
 
-      <template v-if="def?.parameters.length">
-        <h4>Parameters</h4>
-        <div v-for="p in def.parameters" :key="p.name" class="f param" :title="p.description">
-          <span class="pname">{{ p.display_name || p.name }}<span v-if="p.unit" class="muted"> ({{ p.unit }})</span>
-            <span v-if="p.runtime_mutable" class="live" title="Can be changed while the workflow runs">live</span>
-            <button v-if="isSet(p)" class="reset" title="Reset to default" @click="workflow.resetParam(inst.id, p.name)">reset</button>
-          </span>
-          <input v-if="p.type === 'bool'" type="checkbox" :checked="!!value(p)" @change="setParam(p, ($event.target as HTMLInputElement).checked)" />
-          <select v-else-if="p.choices?.length" :value="String(value(p))" @change="setParam(p, ($event.target as HTMLSelectElement).value)">
-            <option v-for="c in p.choices" :key="String(c)" :value="String(c)">{{ c }}</option>
-          </select>
-          <input v-else-if="p.type === 'int' || p.type === 'float'" type="number" :value="value(p) as number | undefined"
-            :min="p.minimum ?? undefined" :max="p.maximum ?? undefined" :step="p.step ?? (p.type === 'int' ? 1 : 'any')"
-            @change="setParam(p, ($event.target as HTMLInputElement).value)" />
-          <input v-else :value="String(value(p) ?? '')" @change="setParam(p, ($event.target as HTMLInputElement).value)" />
+      <template v-if="isSub">
+        <div class="row">
+          <button class="primary" @click="workflow.enter(inst.id)">Open subgraph</button>
         </div>
+        <template v-if="exposed.length">
+          <h4>Parameters</h4>
+          <ParamField v-for="x in exposed" :key="x.name" :param="x.def" :label="x.label"
+            :value="inst.parameters[x.name] === undefined ? x.def.default : inst.parameters[x.name]" :is-set="inst.parameters[x.name] !== undefined"
+            @set="(v) => workflow.setParam(inst!.id, x.name, v)" @reset="workflow.resetParam(inst!.id, x.name)" />
+        </template>
+        <h4>Definition</h4>
+        <SubgraphPanel :def-id="inst.subgraph ?? ''" />
       </template>
 
-      <details v-if="def" class="timing" :open="Object.keys(inst.timing ?? {}).length > 0">
+      <template v-if="def?.parameters.length && !structural">
+        <h4>Parameters</h4>
+        <template v-for="p in def.parameters" :key="p.name">
+          <p v-if="p.control === 'code' && def.flags.executes_code" class="warn small">Runs as Python with your permissions; it is not sandboxed.</p>
+          <ParamField :param="p" :value="value(p)" :is-set="isSet(p)"
+            @set="(v) => setParam(p, v)" @reset="workflow.resetParam(inst!.id, p.name)" />
+        </template>
+      </template>
+
+      <template v-if="dynamic">
+        <h4>Ports</h4>
+        <PortEditor :ports="currentPorts" :allowed="def!.dynamic_interface!" :conflicts="conflicts" :busy="ifaceBusy || running"
+          @apply="applyPorts" @cancel="conflicts = null" />
+        <p v-if="running" class="muted small">Stop the run to change ports.</p>
+        <div v-if="def!.has_template" class="row"><button title="Fill the code with a skeleton matching the current ports" @click="useTemplate">Generate template</button></div>
+        <p v-if="ifaceError" class="err small">{{ ifaceError }}</p>
+      </template>
+
+      <details v-if="def && !structural" class="timing" :open="Object.keys(inst.timing ?? {}).length > 0">
         <summary>Timing</summary>
         <label class="f">Automatic execution
           <select :value="timing('auto') ?? ''" @change="setTiming('auto', ($event.target as HTMLSelectElement).value)">
@@ -178,13 +270,13 @@ function displayText(d: { kind: string; data: any }) {
         </p>
       </details>
 
-      <template v-if="running">
+      <template v-if="running && !structural">
         <h4>Trigger</h4>
         <div class="row">
           <select v-model="triggerPort">
             <option v-for="p in triggerPorts" :key="p" :value="p">{{ p }}</option>
           </select>
-          <button class="primary" @click="runtime.sendEvent(inst.id, triggerPort)">Send event</button>
+          <button class="primary" @click="runtime.sendEvent(key, triggerPort)">Send event</button>
         </div>
       </template>
 
@@ -222,9 +314,9 @@ function displayText(d: { kind: string; data: any }) {
         <pre v-if="st.traceback" class="tb mono">{{ st.traceback }}</pre>
       </details>
 
-      <template v-if="runtime.displays[inst.id]">
+      <template v-if="runtime.displays[key]">
         <h4>Output</h4>
-        <pre class="out mono">{{ displayText(runtime.displays[inst.id]) }}</pre>
+        <pre class="out mono">{{ displayText(runtime.displays[key]) }}</pre>
       </template>
 
       <div class="actions"><button class="danger" @click="workflow.removeNode(inst.id)">Delete node</button></div>
@@ -260,4 +352,6 @@ h5 { margin: 8px 0 4px; font-size: 11px; color: var(--muted); }
 .tb, .out { background: var(--bg); padding: 6px; border-radius: 4px; max-height: 240px; overflow: auto; white-space: pre-wrap; }
 .tb { color: var(--error); }
 .actions { margin-top: 16px; }
+.warn { color: var(--warn); }
+.err { color: var(--error); }
 </style>

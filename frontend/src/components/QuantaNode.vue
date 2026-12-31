@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { Handle, Position, useVueFlow } from '@vue-flow/core'
 import type { NodeProps } from '@vue-flow/core'
 import type { NodeInstance } from '../types'
-import { CONTROL_IN, CONTROL_OUT, useCatalog } from '../stores/catalog'
+import { CONTROL_IN, CONTROL_OUT, SUBGRAPH, useCatalog } from '../stores/catalog'
 import { useWorkflow } from '../stores/workflow'
 import { useRuntime } from '../stores/runtime'
 
@@ -15,35 +15,43 @@ const { updateNodeInternals } = useVueFlow()
 
 const inst = computed(() => props.data.inst)
 const def = computed(() => catalog.byId.get(inst.value.type))
+const ports = computed(() => workflow.portsOf(inst.value))
+const isSub = computed(() => inst.value.type === SUBGRAPH)
+const subDef = computed(() => isSub.value ? workflow.meta.subgraphs?.[inst.value.subgraph ?? ''] : undefined)
+const structural = computed(() => workflow.isStructural(inst.value))
+const key = computed(() => workflow.flatId(props.id))
+watch(() => JSON.stringify(ports.value), async () => { await nextTick(); updateNodeInternals([props.id]) })
 const connected = computed(() => workflow.connectedPorts(props.id))
 const showTiming = ref(false)
 
 interface Port { name: string; label: string; kind: 'data' | 'event' | 'control'; color?: string; title: string; optional?: boolean }
 
-const dataIn = computed<Port[]>(() => (def.value?.inputs ?? []).map((p) => ({
+const dataIn = computed<Port[]>(() => ports.value.inputs.map((p) => ({
   name: p.name, label: p.display_name || p.name, kind: 'data', color: catalog.color(p.type), optional: p.optional,
   title: `${p.name}: ${catalog.typeById.get(p.type ?? '')?.display_name ?? p.type}${p.optional ? ' (optional)' : ''}${p.description ? `\n${p.description}` : ''}`,
 })))
-const dataOut = computed<Port[]>(() => (def.value?.outputs ?? []).map((p) => ({
+const dataOut = computed<Port[]>(() => ports.value.outputs.map((p) => ({
   name: p.name, label: p.display_name || p.name, kind: 'data', color: catalog.color(p.type),
   title: `${p.name}: ${catalog.typeById.get(p.type ?? '')?.display_name ?? p.type}${p.description ? `\n${p.description}` : ''}`,
 })))
 const hiddenControls = computed(() => {
+  if (structural.value) return 0
   const all = [...CONTROL_IN.map((n) => `in:${n}`), ...CONTROL_OUT.map((n) => `out:${n}`)]
   return all.filter((k) => !connected.value.has(k)).length
 })
 function controls(names: string[], side: 'in' | 'out'): Port[] {
   const descs = side === 'in' ? def.value?.control_inputs : def.value?.control_outputs
+  if (structural.value) return []
   return names
     .filter((n) => showTiming.value || connected.value.has(`${side}:${n}`))
     .map((n) => ({ name: n, label: n, kind: 'control', title: descs?.find((d) => d.name === n)?.description ?? n }))
 }
 const eventIn = computed<Port[]>(() => [
   ...controls(CONTROL_IN, 'in'),
-  ...(def.value?.event_inputs ?? []).map((p) => ({ name: p.name, label: p.display_name || p.name, kind: 'event' as const, title: p.description || `event input ${p.name}` })),
+  ...ports.value.event_inputs.map((p) => ({ name: p.name, label: p.display_name || p.name, kind: 'event' as const, title: p.description || `event input ${p.name}` })),
 ])
 const eventOut = computed<Port[]>(() => [
-  ...(def.value?.event_outputs ?? []).map((p) => ({ name: p.name, label: p.display_name || p.name, kind: 'event' as const, title: p.description || `event output ${p.name}` })),
+  ...ports.value.event_outputs.map((p) => ({ name: p.name, label: p.display_name || p.name, kind: 'event' as const, title: p.description || `event output ${p.name}` })),
   ...controls(CONTROL_OUT, 'out'),
 ])
 function rows(left: Port[], right: Port[]) {
@@ -52,13 +60,34 @@ function rows(left: Port[], right: Port[]) {
 const eventRows = computed(() => rows(eventIn.value, eventOut.value))
 const dataRows = computed(() => rows(dataIn.value, dataOut.value))
 
-const state = computed(() => runtime.states[props.id]?.state ?? (inst.value.disabled ? 'disabled' : ''))
-const st = computed(() => runtime.stats[props.id])
+const RANK = ['failed', 'running', 'waiting', 'cancelled', 'completed', 'done']
+/** Runtime keys of the nodes inside this subgraph instance (flattened ids). */
+function innerKeys(): string[] {
+  const pre = `${key.value}/`
+  return Object.keys(runtime.stats).concat(Object.keys(runtime.states)).filter((k, i, a) => k.startsWith(pre) && a.indexOf(k) === i)
+}
+const state = computed(() => {
+  if (!isSub.value) return runtime.states[key.value]?.state ?? (inst.value.disabled ? 'disabled' : '')
+  const all = innerKeys().map((k) => runtime.states[k]?.state ?? runtime.stats[k]?.state).filter(Boolean) as string[]
+  if (!all.length) return inst.value.disabled ? 'disabled' : ''
+  return [...all].sort((a, b) => (RANK.indexOf(a) + 99) % 99 - (RANK.indexOf(b) + 99) % 99)[0]
+})
+const st = computed(() => {
+  if (!isSub.value) return runtime.stats[key.value]
+  const parts = innerKeys().map((k) => runtime.stats[k]).filter(Boolean)
+  if (!parts.length) return undefined
+  return {
+    executions: parts.reduce((a, s) => a + s.executions, 0), failures: parts.reduce((a, s) => a + s.failures, 0),
+    rate: null as number | null, queue_depth: parts.reduce((a, s) => a + s.queue_depth, 0),
+    queue_max: Math.max(...parts.map((s) => s.queue_max)), dropped: parts.reduce((a, s) => a + s.dropped, 0), nodes: parts.length,
+  }
+})
 const issues = computed(() => workflow.issuesByNode.get(props.id) ?? [])
 const errors = computed(() => issues.value.filter((i) => i.severity === 'error'))
-const display = computed(() => runtime.displays[props.id])
-const prog = computed(() => runtime.progress[props.id])
-const title = computed(() => inst.value.title || def.value?.display_name || inst.value.type)
+const display = computed(() => runtime.displays[key.value])
+const prog = computed(() => runtime.progress[key.value])
+const title = computed(() => inst.value.title || subDef.value?.name || def.value?.display_name || inst.value.type)
+const missing = computed(() => isSub.value ? !subDef.value : !def.value)
 const timingSet = computed(() => Object.keys(inst.value.timing ?? {}).length > 0)
 
 async function toggleTiming() {
@@ -78,14 +107,16 @@ function displayText(d: { kind: string; data: any }) {
 </script>
 
 <template>
-  <div class="qn" :class="[state && `s-${state}`, { selected: props.selected, missing: !def, disabled: inst.disabled }]">
+  <div class="qn" :class="[state && `s-${state}`, { selected: props.selected, missing, disabled: inst.disabled, sub: isSub }]" @dblclick.stop="isSub && workflow.enter(props.id)">
     <div class="qn-head">
       <span class="qn-title" :title="`${inst.id} (${inst.type})`">{{ title }}</span>
       <span v-if="errors.length" class="qn-issue" :title="errors.map((i) => i.message).join('\n')">{{ errors.length }}</span>
       <span v-else-if="issues.length" class="qn-issue warn" :title="issues.map((i) => i.message).join('\n')">{{ issues.length }}</span>
-      <span v-if="state" class="qn-state" :title="runtime.states[props.id]?.reason || runtime.states[props.id]?.error || state">{{ state }}</span>
+      <span v-if="isSub" class="qn-badge" title="Subgraph: double-click to open">sub</span>
+      <span v-if="state" class="qn-state" :title="runtime.states[key]?.reason || runtime.states[key]?.error || state">{{ state }}</span>
     </div>
-    <div v-if="!def" class="qn-missing">Missing node type<br /><span class="mono">{{ inst.type }}</span></div>
+    <div v-if="missing && isSub" class="qn-missing">Missing subgraph definition<br /><span class="mono">{{ inst.subgraph }}</span></div>
+    <div v-else-if="missing" class="qn-missing">Missing node type<br /><span class="mono">{{ inst.type }}</span></div>
 
     <div v-for="(row, i) in eventRows" :key="`e${i}`" class="qn-row ev">
       <div class="qn-cell l">
@@ -124,11 +155,12 @@ function displayText(d: { kind: string; data: any }) {
       <button v-if="def && hiddenControls" class="qn-timing nodrag" :class="{ on: showTiming, set: timingSet }" @click.stop="toggleTiming">
         {{ showTiming ? 'hide timing' : 'timing' }}
       </button>
-      <span v-if="st" class="qn-stats mono" :title="`executions ${st.executions}, queue ${st.queue_depth}/${st.queue_max}, dropped ${st.dropped}`">
+      <span v-if="st" class="qn-stats mono" :title="`${'nodes' in st ? `${st.nodes} inner nodes, ` : ''}executions ${st.executions}, failures ${st.failures}, queue ${st.queue_depth}/${st.queue_max}, dropped ${st.dropped}`">
         {{ st.executions }}x
         <template v-if="st.rate"> {{ fmtRate(st.rate) }}</template>
         <template v-if="st.queue_depth"> q{{ st.queue_depth }}</template>
         <span v-if="st.dropped" class="warn"> -{{ st.dropped }}</span>
+        <span v-if="st.failures" class="err"> !{{ st.failures }}</span>
       </span>
     </div>
   </div>
@@ -142,6 +174,9 @@ function displayText(d: { kind: string; data: any }) {
 .qn.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .qn.missing { border-style: dashed; border-color: var(--error); }
 .qn.disabled { opacity: .5; }
+.qn.sub { border-width: 2px; border-style: double; }
+.qn-badge { font-size: 9px; padding: 0 4px; border-radius: 3px; background: var(--accent); color: #fff; text-transform: uppercase; }
+.err { color: var(--error); }
 .qn.s-running { border-color: #42a5f5; }
 .qn.s-failed { border-color: var(--error); }
 .qn.s-completed .qn-state, .qn.s-done .qn-state { background: #2e5d32; }

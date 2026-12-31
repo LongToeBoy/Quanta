@@ -55,6 +55,7 @@ class InterfaceRequest(BaseModel):
     node: str
     interface: list
     on_conflict: str = "reject"
+    container: str | None = None
 
 
 class TemplateRequest(BaseModel):
@@ -367,7 +368,8 @@ def create_app(quanta: Quanta, workflows_dir: Path, static_dir: Path | None = No
         if any(r.result is None and r.run.workflow.id == w.id for r in runs.values()):
             raise HTTPException(409, "stop the running workflow before changing node interfaces")
         try:
-            change = apply_interface(w, body.node, body.interface, quanta.nodes, quanta.types, body.on_conflict)
+            change = apply_interface(w, body.node, body.interface, quanta.nodes, quanta.types, body.on_conflict,
+                                     container=body.container)
         except (InterfaceError, ValueError) as exc:
             raise HTTPException(400, str(exc)) from None
         return change.to_dict()

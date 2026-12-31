@@ -97,9 +97,10 @@ export const useRuntime = defineStore('runtime', () => {
     if (!stop) stop = connectEvents(onEvent, (c) => { connected.value = c })
   }
 
-  async function run(doc: WorkflowDoc, options: Record<string, unknown>) {
+  /** Start a run. Returns the server's error body when the run was refused (e.g. `untrusted` code nodes). */
+  async function run(doc: WorkflowDoc, options: Record<string, unknown>): Promise<any | null> {
     reset()
-    if (active()) return
+    if (active()) return null
     status.value = 'starting'
     buffered = []
     try {
@@ -110,12 +111,14 @@ export const useRuntime = defineStore('runtime', () => {
       const mine = buffered.filter((e) => e.run_id === r.run_id)
       buffered = []
       mine.forEach(apply)
+      return null
     } catch (e: any) {
       status.value = 'error'
       reason.value = e.message
       buffered = []
       if (e.data?.validation) workflow.report = e.data.validation
       log('error', `run not started: ${e.message}`)
+      return e.data ?? { detail: e.message }
     }
   }
 

@@ -40,10 +40,17 @@ class InterfaceChange:
 
 
 def apply_interface(workflow: Workflow, node_id: str, interface: list[dict], nodes: NodeRegistry,
-                    types: TypeRegistry, on_conflict: str = "reject") -> InterfaceChange:
+                    types: TypeRegistry, on_conflict: str = "reject", container: str | None = None) -> InterfaceChange:
+    """Change a dynamic node's ports. ``container`` names the subgraph definition holding the node."""
+    from quanta.graph.subgraph import SPECIAL, SubgraphError, _graph
+
     if on_conflict not in ("reject", "disconnect"):
         raise ValueError("on_conflict must be 'reject' or 'disconnect'")
-    inst = workflow.node(node_id)
+    try:
+        g0 = _graph(workflow, container)
+    except SubgraphError as exc:
+        raise InterfaceError(str(exc)) from None
+    inst = next((n for n in g0.nodes if n.id == node_id), None)
     if inst is None:
         raise InterfaceError(f"unknown node '{node_id}'")
     base = nodes.get(inst.type)
@@ -60,6 +67,7 @@ def apply_interface(workflow: Workflow, node_id: str, interface: list[dict], nod
     new_cls = base.specialize(new)
     new_by_id = {p.id: p for p in new}
     w = workflow.model_copy(deep=True)
+    g = _graph(w, container)
     renamed: dict[tuple[str, str], str] = {}  # (direction, old name) -> new name
     gone: dict[tuple[str, str], str] = {}  # (direction, old name) -> reason
     for p in old:
@@ -70,11 +78,11 @@ def apply_interface(workflow: Workflow, node_id: str, interface: list[dict], nod
             gone[(p.direction, p.name)] = "kind_changed"
         elif q.name != p.name:
             renamed[(p.direction, p.name)] = q.name
-    classes = {n.id: nodes.instance_class(n) for n in w.nodes if n.id != node_id}
+    classes = {n.id: nodes.instance_class(n) for n in g.nodes if n.id != node_id and n.type not in SPECIAL}
     classes[node_id] = new_cls
     conflicts: list[Conflict] = []
     keep = []
-    for c in w.connections:
+    for c in g.connections:
         ends = []
         if c.source.node == node_id:
             ends.append(("out", c.source))
@@ -104,6 +112,6 @@ def apply_interface(workflow: Workflow, node_id: str, interface: list[dict], nod
     names = {f"{d}:{o}": n for (d, o), n in renamed.items()}
     if conflicts and on_conflict == "reject":
         return InterfaceChange(workflow, False, names, conflicts)
-    w.connections = keep
-    w.node(node_id).interface = [p.to_dict() for p in new]
+    g.connections = keep
+    next(n for n in g.nodes if n.id == node_id).interface = [p.to_dict() for p in new]
     return InterfaceChange(w, True, names, conflicts, [c.connection for c in conflicts])

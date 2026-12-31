@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { api } from '../api'
 import { useWorkflow } from '../stores/workflow'
 import { useRuntime } from '../stores/runtime'
+import TrustDialog from './TrustDialog.vue'
 
 const emit = defineEmits<{ loaded: [] ; issues: []; extensions: [] }>()
 const workflow = useWorkflow()
@@ -59,7 +60,14 @@ async function run() {
   if (mode.value) options.mode = mode.value
   if (until.value) options.until = until.value
   if (maxActivations.value) options.max_activations = maxActivations.value
-  await runtime.run(workflow.toDoc(), options)
+  const err = await runtime.run(workflow.toDoc(), options)
+  if (Array.isArray(err?.untrusted) && err.untrusted.length) trustFor.value = options
+}
+const trustFor = ref<Record<string, unknown> | null>(null)
+async function trusted() {
+  const options = trustFor.value
+  trustFor.value = null
+  if (options) await runtime.run(workflow.toDoc(), options)
 }
 
 function statusText() {
@@ -112,6 +120,7 @@ function statusText() {
     </button>
     <span class="dot" :class="{ on: runtime.connected }" :title="runtime.connected ? 'Connected to the engine' : 'Disconnected from the engine'" />
     <span v-if="message" class="msg" @click="message = null">{{ message }}</span>
+    <TrustDialog v-if="trustFor" @trusted="trusted" @close="trustFor = null" />
   </div>
 </template>
 

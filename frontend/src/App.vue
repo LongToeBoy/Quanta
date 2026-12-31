@@ -1,29 +1,33 @@
 <script setup lang="ts">
 import { computed, markRaw, onMounted, ref } from 'vue'
 import { VueFlow, useVueFlow } from '@vue-flow/core'
-import type { Connection, EdgeChange, NodeChange } from '@vue-flow/core'
+import type { Connection, EdgeChange, NodeChange, NodeDragEvent, NodeMouseEvent } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
 import { MiniMap } from '@vue-flow/minimap'
 import QuantaNode from './components/QuantaNode.vue'
+import QuantaGroup from './components/QuantaGroup.vue'
 import Palette from './components/Palette.vue'
 import Inspector from './components/Inspector.vue'
 import Toolbar from './components/Toolbar.vue'
 import Extensions from './components/Extensions.vue'
 import { api } from './api'
 import { useCatalog } from './stores/catalog'
-import { useWorkflow } from './stores/workflow'
+import { GROUP_PREFIX, useWorkflow } from './stores/workflow'
+import { SUBGRAPH } from './stores/catalog'
+import type { CompositeInfo } from './types'
 import { useRuntime } from './stores/runtime'
 
 const catalog = useCatalog()
 const workflow = useWorkflow()
 const runtime = useRuntime()
-const { screenToFlowCoordinate, fitView, setCenter, findNode } = useVueFlow()
-const nodeTypes = { quanta: markRaw(QuantaNode) } as any
+const { screenToFlowCoordinate, fitView, setCenter, findNode, getSelectedNodes, addSelectedNodes, removeSelectedNodes } = useVueFlow()
+const nodeTypes = { quanta: markRaw(QuantaNode), qgroup: markRaw(QuantaGroup) } as any
 const toast = ref<string | null>(null)
 const canvas = ref<HTMLElement | null>(null)
 const showLog = ref(false)
 const showExtensions = ref(false)
+const palette = ref<InstanceType<typeof Palette> | null>(null)
 let toastTimer: ReturnType<typeof setTimeout> | undefined
 
 function flash(msg: string) {
@@ -42,21 +46,22 @@ onMounted(async () => {
   workflow.newWorkflow()
 })
 
-function typeOf(id: string) { return workflow.instance(id)?.type ?? '' }
-
 /** Fast client-side check while dragging. The backend makes the final decision in onConnect. */
 function isValidConnection(c: Connection): boolean {
   if (!c.sourceHandle || !c.targetHandle || c.source === c.target) return false
-  const sk = catalog.portKind(typeOf(c.source), c.sourceHandle, 'out')
-  const tk = catalog.portKind(typeOf(c.target), c.targetHandle, 'in')
+  const sk = workflow.portKind(c.source, c.sourceHandle, 'out')
+  const tk = workflow.portKind(c.target, c.targetHandle, 'in')
   return sk !== null && sk === tk
 }
 
 async function onConnect(c: Connection) {
   if (!c.sourceHandle || !c.targetHandle) return
-  const kind = catalog.portKind(typeOf(c.target), c.targetHandle, 'in')
+  const kind = workflow.portKind(c.target, c.targetHandle, 'in')
+  const s = workflow.instance(c.source), t = workflow.instance(c.target)
+  if (!s || !t) return
   try {
-    const r = await api.checkConnection({ source_type: typeOf(c.source), source_port: c.sourceHandle, target_type: typeOf(c.target), target_port: c.targetHandle })
+    const r = await api.checkConnection({ source_type: s.type, source_port: c.sourceHandle, target_type: t.type, target_port: c.targetHandle,
+      source_interface: workflow.interfaceFor(s), target_interface: workflow.interfaceFor(t) })
     if (!r.ok) { flash(r.reason ?? 'These ports cannot be connected.'); return }
   } catch (e: any) { flash(e.message); return }
   if (kind === 'data') {
@@ -83,10 +88,150 @@ function addAt(type: string, pos?: { x: number; y: number }) {
 }
 
 function onDrop(e: DragEvent) {
+  const pos = screenToFlowCoordinate({ x: e.clientX, y: e.clientY })
+  const comp = e.dataTransfer?.getData('application/quanta-composite')
+  if (comp) { addComposite(JSON.parse(comp), pos); return }
   const type = e.dataTransfer?.getData('application/quanta-node')
   if (!type) return
-  addAt(type, screenToFlowCoordinate({ x: e.clientX, y: e.clientY }))
+  addAt(type, pos)
 }
+
+function centre() {
+  const r = canvas.value?.getBoundingClientRect()
+  return r ? screenToFlowCoordinate({ x: r.left + r.width / 2 - 80, y: r.top + r.height / 2 - 40 }) : { x: 0, y: 0 }
+}
+
+async function addComposite(c: CompositeInfo, pos?: { x: number; y: number }) {
+  const p = pos ?? centre()
+  try {
+    const r = await api.instantiate(workflow.toDoc(), c.id, c.version, workflow.container, [Math.round(p.x), Math.round(p.y)])
+    workflow.applyDoc(r.workflow)
+    workflow.selected = r.node
+  } catch (e: any) { flash(e.message) }
+}
+
+// ----- context menu: subgraphs and groups -----
+interface MenuItem { label: string; run: () => void | Promise<void>; disabled?: boolean }
+const menu = ref<{ x: number; y: number; items: MenuItem[] } | null>(null)
+
+function selectionIds(clicked?: string): string[] {
+  const sel = getSelectedNodes.value.filter((n) => n.type === 'quanta').map((n) => n.id)
+  if (clicked && !clicked.startsWith(GROUP_PREFIX) && !sel.includes(clicked)) return [clicked]
+  return sel
+}
+
+function openMenu(ev: MouseEvent, clicked?: string) {
+  ev.preventDefault()
+  const ids = selectionIds(clicked)
+  const items: MenuItem[] = []
+  const one = ids.length === 1 ? workflow.instance(ids[0]) : undefined
+  if (clicked?.startsWith(GROUP_PREFIX)) {
+    items.push({ label: 'Ungroup', run: () => workflow.removeGroup(clicked) })
+    items.push({ label: 'Select members', run: () => selectGroupMembers(clicked) })
+  }
+  if (one?.type === SUBGRAPH) {
+    items.push({ label: 'Open subgraph', run: () => workflow.enter(one.id) })
+    items.push({ label: 'Expand subgraph', run: () => expand(one.id) })
+    items.push({ label: 'Save as composite...', run: () => saveComposite(one.subgraph ?? '') })
+  }
+  if (ids.length) {
+    items.push({ label: `Convert to Subgraph (${ids.length})`, run: () => convert(ids) })
+    items.push({ label: `Group (${ids.length})`, run: () => groupNodes(ids) })
+  }
+  if (workflow.container && !ids.length && !clicked) {
+    items.push({ label: 'Save this subgraph as composite...', run: () => saveComposite(workflow.container!) })
+    items.push({ label: 'Back to parent', run: () => workflow.exitTo(workflow.path.length - 1) })
+  }
+  if (!items.length) return
+  menu.value = { x: ev.clientX, y: ev.clientY, items }
+}
+function runItem(i: MenuItem) { menu.value = null; void i.run() }
+
+function selectGroupMembers(flowId: string) {
+  const g = workflow.group(flowId)
+  if (!g) return
+  removeSelectedNodes(getSelectedNodes.value)
+  addSelectedNodes(g.nodes.map((id) => findNode(id)).filter((n) => !!n) as any)
+}
+
+async function convert(ids: string[]) {
+  const name = prompt('Subgraph name', 'Subgraph')
+  if (!name) return
+  try {
+    const r = await api.convert(workflow.toDoc(), ids, name, workflow.container)
+    workflow.applyDoc(r.workflow)
+    workflow.selected = r.node
+    flash(`Converted ${ids.length} node(s) into '${name}'. Double-click it to open.`)
+  } catch (e: any) { flash(e.message) }
+}
+
+async function expand(id: string) {
+  try {
+    const r = await api.expand(workflow.toDoc(), id, workflow.container)
+    workflow.applyDoc(r.workflow)
+  } catch (e: any) { flash(e.message) }
+}
+
+async function saveComposite(defId: string) {
+  const d = workflow.meta.subgraphs?.[defId]
+  if (!d) return
+  const id = prompt('Composite id (letters, digits, dash, underscore)', d.source?.composite ?? defId.replace(/^sg_/, '').replace(/[@:].*$/, ''))
+  if (!id) return
+  const version = prompt('Version', d.version || '1.0.0')
+  if (!version) return
+  const doc = workflow.toDoc()
+  try {
+    await api.saveComposite(doc, defId, id, version)
+  } catch (e: any) {
+    if (!/exists/i.test(e.message) || !confirm(`${id}@${version} already exists. Overwrite it?`)) { flash(e.message); return }
+    try { await api.saveComposite(doc, defId, id, version, true) } catch (e2: any) { flash(e2.message); return }
+  }
+  flash(`Saved composite ${id}@${version}. It is in the palette under Composites.`)
+  palette.value?.refresh()
+}
+
+function groupNodes(ids: string[]) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+  for (const id of ids) {
+    const n = findNode(id)
+    if (!n) continue
+    x0 = Math.min(x0, n.position.x); y0 = Math.min(y0, n.position.y)
+    x1 = Math.max(x1, n.position.x + (n.dimensions?.width || 160)); y1 = Math.max(y1, n.position.y + (n.dimensions?.height || 80))
+  }
+  if (!Number.isFinite(x0)) return
+  const pad = 20
+  const name = prompt('Group name', 'Group') ?? 'Group'
+  workflow.addGroup(ids, { x: Math.round(x0 - pad), y: Math.round(y0 - pad - 20), width: Math.round(x1 - x0 + 2 * pad), height: Math.round(y1 - y0 + 2 * pad + 20) }, name)
+}
+
+// moving a group moves its members (unless they are being dragged already)
+let dragStart: { groups: Map<string, { x: number; y: number }>; members: Map<string, Map<string, { x: number; y: number }>> } | null = null
+function onDragStart(e: NodeDragEvent) {
+  const dragged = new Set(e.nodes.map((n) => n.id))
+  const groups = new Map<string, { x: number; y: number }>()
+  const members = new Map<string, Map<string, { x: number; y: number }>>()
+  for (const n of e.nodes) {
+    const g = n.type === 'qgroup' ? workflow.group(n.id) : undefined
+    if (!g) continue
+    groups.set(n.id, { ...n.position })
+    const m = new Map<string, { x: number; y: number }>()
+    for (const id of g.nodes) {
+      const f = findNode(id)
+      if (f && !dragged.has(id)) m.set(id, { ...f.position })
+    }
+    members.set(n.id, m)
+  }
+  dragStart = groups.size ? { groups, members } : null
+}
+function onDrag(e: NodeDragEvent) {
+  if (!dragStart) return
+  for (const n of e.nodes) {
+    const p0 = dragStart.groups.get(n.id)
+    if (p0) workflow.moveMembers(dragStart.members.get(n.id)!, n.position.x - p0.x, n.position.y - p0.y)
+  }
+}
+function onDragStop() { dragStart = null }
+function onDoubleClick(e: NodeMouseEvent) { if (e.node.type === 'quanta') workflow.enter(e.node.id) }
 
 function focusNode(id: string) {
   workflow.selected = id
@@ -106,8 +251,17 @@ const lastLog = computed(() => runtime.logs[runtime.logs.length - 1])
 <template>
   <div class="app">
     <header><Toolbar @loaded="onLoaded" @issues="workflow.selected = null" @extensions="showExtensions = true" /></header>
-    <aside class="side left"><Palette @add="addAt" /></aside>
-    <main ref="canvas" class="canvas" @dragover.prevent @drop.prevent="onDrop">
+    <aside class="side left"><Palette ref="palette" @add="addAt" @composite="addComposite" /></aside>
+    <main ref="canvas" class="canvas" @dragover.prevent @drop.prevent="onDrop" @click="menu = null">
+      <nav v-if="workflow.path.length" class="crumbs">
+        <a @click="workflow.exitTo(0)">{{ workflow.meta.name || 'Workflow' }}</a>
+        <template v-for="(c, i) in workflow.path" :key="i">
+          <span class="muted">/</span>
+          <a v-if="i < workflow.path.length - 1" @click="workflow.exitTo(i + 1)">{{ c.title }}</a>
+          <strong v-else>{{ c.title }}</strong>
+        </template>
+        <span class="muted hint">editing subgraph definition '{{ workflow.container }}'</span>
+      </nav>
       <VueFlow
         v-model:nodes="workflow.nodes"
         v-model:edges="workflow.edges"
@@ -122,14 +276,24 @@ const lastLog = computed(() => runtime.logs[runtime.logs.length - 1])
         @nodes-change="onNodesChange"
         @edges-change="onEdgesChange"
         @node-click="({ node }) => (workflow.selected = node.id)"
-        @pane-click="workflow.selected = null"
+        @pane-click="workflow.selected = null; menu = null"
+        @node-double-click="onDoubleClick"
+        @node-drag-start="onDragStart"
+        @node-drag="onDrag"
+        @node-drag-stop="onDragStop"
+        @node-context-menu="({ event, node }) => openMenu(event as MouseEvent, node.id)"
+        @selection-context-menu="({ event }) => openMenu(event as MouseEvent)"
+        @pane-context-menu="(event) => openMenu(event as MouseEvent)"
       >
         <Background pattern-color="#2b2f39" :gap="20" />
         <Controls />
         <MiniMap pannable zoomable :node-color="() => '#3a3f4b'" mask-color="#15171ccc" />
       </VueFlow>
       <div v-if="toast" class="toast" @click="toast = null">{{ toast }}</div>
-      <div v-if="!workflow.nodes.length" class="empty muted">Drag a node from the left, or double-click one, to start.</div>
+      <div v-if="menu" class="ctx" :style="{ left: `${menu.x}px`, top: `${menu.y}px` }" @click.stop>
+        <button v-for="(i, k) in menu.items" :key="k" :disabled="i.disabled" @click="runItem(i)">{{ i.label }}</button>
+      </div>
+      <div v-if="!workflow.nodes.length && !workflow.path.length" class="empty muted">Drag a node from the left, or double-click one, to start.</div>
     </main>
     <aside class="side right"><Inspector @focus="focusNode" /></aside>
     <footer class="log" :class="{ open: showLog }">
@@ -149,6 +313,14 @@ const lastLog = computed(() => runtime.logs[runtime.logs.length - 1])
 </template>
 
 <style scoped>
+.crumbs { position: absolute; top: 8px; left: 8px; z-index: 5; display: flex; gap: 6px; align-items: center;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; }
+.crumbs a { color: var(--accent); cursor: pointer; }
+.crumbs .hint { margin-left: 8px; font-size: 11px; }
+.ctx { position: fixed; z-index: 50; display: flex; flex-direction: column; min-width: 200px; background: var(--panel);
+  border: 1px solid var(--border); border-radius: 6px; padding: 4px; box-shadow: 0 4px 14px #0008; }
+.ctx button { text-align: left; border: none; background: transparent; padding: 5px 10px; }
+.ctx button:hover { background: var(--panel-2); }
 .empty { position: absolute; top: 45%; width: 100%; text-align: center; pointer-events: none; }
 .log { background: var(--panel); border-top: 1px solid var(--border); }
 .log-bar { display: flex; gap: 12px; padding: 4px 10px; cursor: pointer; user-select: none; }

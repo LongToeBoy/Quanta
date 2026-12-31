@@ -236,6 +236,23 @@ def test_subgraph_interface_rename_and_remove(app):
     assert ok.applied and len(ok.workflow.connections) == len(ch.workflow.connections) - 1
 
 
+def test_dynamic_node_interface_edit_inside_a_subgraph(app):
+    from quanta.graph.interface import apply_interface
+    code = "def process(ctx, state, *, x=None):\n    return {'result': 1}\n"
+    w = wf([("p", "quanta.code.python", {"code": code}), ("d", "wait", {"seconds": 0.0})], [("p.result", "d.value")])
+    nw, def_id, inst = wrap(app, w, ["p"])
+    p = next(n for n in nw.subgraphs[def_id].nodes if n.id == "p")
+    from quanta.sdk.interface import default_interface
+    iface = [dict(x) for x in default_interface(app.nodes.get("quanta.code.python"))] if p.interface is None \
+        else [dict(x) for x in p.interface]
+    next(x for x in iface if x["direction"] == "out")["name"] = "answer"
+    ch = apply_interface(nw, "p", iface, app.nodes, app.types, container=def_id)
+    assert ch.applied, ch.conflicts
+    inner = ch.workflow.subgraphs[def_id]
+    assert any(c.source.node == "p" and c.source.port == "answer" for c in inner.connections)
+    assert app.validate(ch.workflow).ok
+
+
 def test_subgraph_round_trips_through_json(app, tmp_path):
     from quanta.graph import save_workflow
     w = load_workflow(ROOT / "workflows" / "demo-feedback.json")

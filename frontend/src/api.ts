@@ -1,4 +1,4 @@
-import type { NodeDef, Report, TypeInfo, WorkflowDoc } from './types'
+import type { CompositeInfo, InterfaceChange, NodeDef, PortSpec, Report, TypeInfo, WorkflowDoc } from './types'
 
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
   const r = await fetch(path, {
@@ -36,8 +36,28 @@ export const api = {
   workflow: (name: string) => req<{ workflow: WorkflowDoc; validation: Report }>('GET', `/api/workflows/${encodeURIComponent(name)}`),
   save: (name: string, wf: WorkflowDoc) => req<{ saved: string; validation: Report }>('PUT', `/api/workflows/${encodeURIComponent(name)}`, wf),
   validate: (wf: WorkflowDoc) => req<Report>('POST', '/api/validate', wf),
-  checkConnection: (b: { source_type: string; source_port: string; target_type: string; target_port: string }) =>
+  checkConnection: (b: { source_type: string; source_port: string; target_type: string; target_port: string
+    source_interface?: PortSpec[] | null; target_interface?: PortSpec[] | null }) =>
     req<{ ok: boolean; reason: string | null }>('POST', '/api/check-connection', b),
+  editInterface: (wf: WorkflowDoc, node: string, iface: PortSpec[], onConflict = 'reject', container: string | null = null) =>
+    req<InterfaceChange>('POST', '/api/interface', { workflow: wf, node, interface: iface, on_conflict: onConflict, container }),
+  template: (type: string, iface: PortSpec[] | null) =>
+    req<{ parameters: Record<string, unknown> | null }>('POST', `/api/nodes/${encodeURIComponent(type)}/template`, { interface: iface }),
+  trustCheck: (wf: WorkflowDoc) => req<{ untrusted: { id: string; type: string; title?: string; parameters: Record<string, unknown> }[] }>('POST', '/api/trust/check', wf),
+  trust: (wf: WorkflowDoc, nodes?: string[]) => req<{ trusted: string[] }>('POST', '/api/trust', { workflow: wf, nodes }),
+  convert: (wf: WorkflowDoc, nodes: string[], name: string, container: string | null) =>
+    req<{ workflow: WorkflowDoc; subgraph: string; node: string }>('POST', '/api/subgraphs/convert', { workflow: wf, nodes, name, container }),
+  expand: (wf: WorkflowDoc, node: string, container: string | null) =>
+    req<{ workflow: WorkflowDoc }>('POST', '/api/subgraphs/expand', { workflow: wf, node, container }),
+  subgraphInterface: (wf: WorkflowDoc, subgraph: string, iface: PortSpec[], onConflict = 'reject') =>
+    req<InterfaceChange>('POST', '/api/subgraphs/interface', { workflow: wf, subgraph, interface: iface, on_conflict: onConflict }),
+  composites: () => req<CompositeInfo[]>('GET', '/api/composites'),
+  saveComposite: (wf: WorkflowDoc, subgraph: string, id: string, version: string, overwrite = false) =>
+    req<CompositeInfo>('POST', '/api/composites', { workflow: wf, subgraph, id, version, overwrite }),
+  deleteComposite: (id: string, version: string) =>
+    req<{ deleted: string }>('DELETE', `/api/composites/${encodeURIComponent(id)}/${encodeURIComponent(version)}`),
+  instantiate: (wf: WorkflowDoc, id: string, version: string | null, container: string | null, position: [number, number]) =>
+    req<{ workflow: WorkflowDoc; subgraph: string; node: string }>('POST', `/api/composites/${encodeURIComponent(id)}/instantiate`, { workflow: wf, version, container, position }),
   startRun: (wf: WorkflowDoc, options: Record<string, unknown>) => req<{ run_id: string; mode: string }>('POST', '/api/runs', { workflow: wf, options }),
   run: (id: string) => req<any>('GET', `/api/runs/${id}`),
   cancel: (id: string) => req<{ ok: boolean }>('POST', `/api/runs/${id}/cancel`),

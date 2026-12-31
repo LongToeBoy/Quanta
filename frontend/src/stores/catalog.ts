@@ -1,10 +1,13 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { api } from '../api'
-import type { NodeDef, PortKind, TypeInfo } from '../types'
+import type { NodeDef, TypeInfo } from '../types'
 
 export const CONTROL_IN = ['@exec', '@publish']
 export const CONTROL_OUT = ['@done', '@error']
+export const SUBGRAPH = 'core.subgraph'
+export const GROUP_INPUT = 'core.group_input'
+export const GROUP_OUTPUT = 'core.group_output'
 
 export const useCatalog = defineStore('catalog', () => {
   const nodes = ref<NodeDef[]>([])
@@ -16,6 +19,7 @@ export const useCatalog = defineStore('catalog', () => {
   const categories = computed(() => {
     const groups = new Map<string, NodeDef[]>()
     for (const n of nodes.value) {
+      if (n.flags?.structural) continue
       const c = n.category || 'Other'
       if (!groups.has(c)) groups.set(c, [])
       groups.get(c)!.push(n)
@@ -40,24 +44,5 @@ export const useCatalog = defineStore('catalog', () => {
     return (type && typeById.value.get(type)?.color) || '#9e9e9e'
   }
 
-  /** 'data' or 'event' (control ports are event ports), or null when the port does not exist. */
-  function portKind(nodeType: string, port: string, side: 'in' | 'out'): PortKind | null {
-    const d = byId.value.get(nodeType)
-    if (!d) return null
-    if (side === 'in') {
-      if (d.inputs.some((p) => p.name === port)) return 'data'
-      if (CONTROL_IN.includes(port) || d.event_inputs.some((p) => p.name === port)) return 'event'
-    } else {
-      if (d.outputs.some((p) => p.name === port)) return 'data'
-      if (CONTROL_OUT.includes(port) || d.event_outputs.some((p) => p.name === port)) return 'event'
-    }
-    return null
-  }
-
-  function portType(nodeType: string, port: string, side: 'in' | 'out'): string | undefined {
-    const d = byId.value.get(nodeType)
-    return (side === 'in' ? d?.inputs : d?.outputs)?.find((p) => p.name === port)?.type
-  }
-
-  return { nodes, types, error, byId, typeById, categories, load, color, portKind, portType }
+  return { nodes, types, error, byId, typeById, categories, load, color }
 })
