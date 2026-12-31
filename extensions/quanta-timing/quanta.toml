@@ -1,0 +1,13 @@
+[extension]
+id = "quanta.timing"
+name = "QUANTA timing nodes"
+version = "0.1.0"
+author = "QUANTA"
+description = "Clocks and event coordination (dividers, barriers, gates, counters). Ordinary extension: uses only the public SDK."
+license = "MIT"
+repository = ""
+quanta = ">=0.1,<0.2"
+entry = "__init__:register"
+python_dependencies = []
+requires = {}
+capabilities = []

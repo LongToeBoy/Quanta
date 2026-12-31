@@ -4,19 +4,20 @@ A domain-agnostic visual dataflow programming environment. The core provides inf
 (SDK, types, graph model, execution engine, extension system). Installable extensions provide
 the functionality.
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design, the execution semantics and
-the decisions that are hard to reverse.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and the decisions that are hard
+to reverse, and [docs/TIMING.md](docs/TIMING.md) for execution timing (triggers, clocks, busy
+policies, deterministic replay).
 
 ## Status
 
 | Milestone | State |
 |---|---|
 | 1. Core contracts (SDK, types, manifest, workflow schema) | done |
-| 2. Execution engine (validation, finite ticks, lifecycle, errors, headless CLI) | done |
-| 3. Web interface (Vue 3 + Vue Flow) | not started (needs Node.js) |
+| 2. Execution engine (validation, event-driven timing, lifecycle, errors, headless CLI) | done |
+| 3. Web interface (Vue 3 + Vue Flow) | not started |
 | 4. Extension management (Git install, enable/disable UI) | discovery/loading done; install not started |
 | 5. Runtime observability over WebSocket | engine events done; transport not started |
-| 6. Continuous execution | designed (see the architecture doc), not started |
+| 6. Continuous execution | engine done (realtime clocks, until cancelled); UI controls not started |
 
 ## Setup (Windows, PowerShell)
 
@@ -32,7 +33,8 @@ uv pip install --python .venv\Scripts\python.exe -e ".[dev]"
 .venv\Scripts\python.exe -m quanta extensions                  # extension load status and errors
 .venv\Scripts\python.exe -m quanta validate workflows\demo-arithmetic.json
 .venv\Scripts\python.exe -m quanta run workflows\demo-arithmetic.json
-.venv\Scripts\python.exe -m quanta run workflows\demo-feedback.json --ticks 5
+.venv\Scripts\python.exe -m quanta run workflows\demo-feedback.json   # clocked feedback loop
+.venv\Scripts\python.exe -m quanta run my.json --until cancelled        # continuous; Ctrl+C stops
 ```
 
 Extensions are loaded from `./extensions` by default. Override with `-e DIR` (repeatable) or
@@ -68,7 +70,8 @@ def register(api):
     api.register_node(Scale)
 ```
 
-`extensions/quanta-demo` is a complete example that uses nothing beyond the public SDK.
+`extensions/quanta-demo` and `extensions/quanta-timing` (clocks, divider, barrier, gate, event
+counter, sample) are complete examples that use nothing beyond the public SDK.
 
 ## Known limitations
 

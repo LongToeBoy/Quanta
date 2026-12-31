@@ -1,11 +1,13 @@
 """Public SDK for QUANTA extension authors. Import only from here."""
 from quanta.sdk.node import Node, NodeError
-from quanta.sdk.ports import Input, Output, Parameter, ParameterError
+from quanta.sdk.ports import EventInput, EventOutput, Input, Output, Parameter, ParameterError
 from quanta.types.registry import TypeDef
-from quanta.types.values import Event, FileRef
+from quanta.types.values import Event, FileRef, Meta
 from quanta.extensions.api import ExtensionAPI
-from quanta.runtime.context import ExecutionContext
-from quanta.runtime.clock import Clock, SimulatedClock, WallClock
+from quanta.runtime.context import ActivationContext, SourceContext
 
-__all__ = ["Node", "NodeError", "Input", "Output", "Parameter", "ParameterError", "TypeDef", "Event",
-           "FileRef", "ExtensionAPI", "ExecutionContext", "Clock", "SimulatedClock", "WallClock"]
+ExecutionContext = ActivationContext
+
+__all__ = ["Node", "NodeError", "Input", "Output", "EventInput", "EventOutput", "Parameter", "ParameterError",
+           "TypeDef", "Event", "FileRef", "Meta", "ExtensionAPI", "ActivationContext", "SourceContext",
+           "ExecutionContext"]

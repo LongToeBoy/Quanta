@@ -5,8 +5,11 @@ from dataclasses import asdict, dataclass, field
 
 from quanta.graph.model import Connection, Workflow
 from quanta.registry.nodes import NodeRegistry
-from quanta.sdk.ports import ParameterError
+from quanta.sdk.node import Node
+from quanta.sdk.ports import AUTO_POLICIES, BUSY_POLICIES, CONTROL_INPUTS, CONTROL_OUTPUTS, ParameterError
 from quanta.types.registry import TypeRegistry
+
+MODES = ("auto", "deterministic", "realtime")
 
 
 @dataclass
@@ -40,31 +43,34 @@ class ValidationReport:
         return {"ok": self.ok, "issues": [asdict(i) for i in self.issues]}
 
 
+def port_kind(cls: type[Node], name: str, direction: str) -> str | None:
+    """'data', 'event' or None (unknown). direction: 'out' (source side) or 'in' (target side)."""
+    if direction == "out":
+        if name in CONTROL_OUTPUTS or name in cls.event_outputs:
+            return "event"
+        return "data" if name in cls.outputs else None
+    if name in CONTROL_INPUTS or name in cls.event_inputs:
+        return "event"
+    return "data" if name in cls.inputs else None
+
+
 def check_connection(source_type: str, source_port: str, target_type: str, target_port: str,
                      nodes: NodeRegistry, types: TypeRegistry) -> str | None:
     """Check a single proposed connection between two node definitions. None means OK."""
     src, dst = nodes.get(source_type), nodes.get(target_type)
     if src is None or dst is None:
         return "unknown node definition"
-    out = src.outputs.get(source_port)
-    if out is None:
+    sk, tk = port_kind(src, source_port, "out"), port_kind(dst, target_port, "in")
+    if sk is None:
         return f"'{source_type}' has no output '{source_port}'"
-    inp = dst.inputs.get(target_port)
-    if inp is None:
+    if tk is None:
         return f"'{target_type}' has no input '{target_port}'"
+    if sk != tk:
+        return f"cannot connect a {sk} port to a {tk} port"
+    if sk == "event":
+        return None
+    out, inp = src.outputs[source_port], dst.inputs[target_port]
     return types.check(out.type, inp.type, out.constraints, inp.constraints)
-
-
-def instantaneous_edges(workflow: Workflow, nodes: NodeRegistry) -> list[tuple[str, str]]:
-    """Edges that must be acyclic: all except those entering a state-boundary node."""
-    edges = []
-    for c in workflow.connections:
-        dst = workflow.node(c.target.node)
-        cls = nodes.get(dst.type) if dst else None
-        if cls is not None and cls.state_boundary:
-            continue
-        edges.append((c.source.node, c.target.node))
-    return edges
 
 
 def find_cycle(node_ids: list[str], edges: list[tuple[str, str]]) -> list[str] | None:
@@ -102,6 +108,34 @@ def _guess_extension(type_id: str, workflow: Workflow) -> str | None:
     return best
 
 
+def connection_kinds(workflow: Workflow, nodes: NodeRegistry) -> dict[str, str | None]:
+    """connection key -> 'data' | 'event' | None (unresolvable)."""
+    by_id = {n.id: n for n in workflow.nodes}
+    out = {}
+    for c in workflow.connections:
+        s, d = by_id.get(c.source.node), by_id.get(c.target.node)
+        cls = nodes.get(s.type) if s else None
+        if cls is None:
+            dcls = nodes.get(d.type) if d else None
+            out[c.key] = port_kind(dcls, c.target.port, "in") if dcls else None
+            continue
+        out[c.key] = port_kind(cls, c.source.port, "out")
+    return out
+
+
+def resolve_mode(workflow: Workflow, nodes: NodeRegistry, node_ids: list[str] | None = None) -> str:
+    mode = (workflow.settings.get("timing") or {}).get("mode", "auto")
+    if mode != "auto":
+        return mode
+    ids = set(node_ids) if node_ids is not None else {n.id for n in workflow.nodes}
+    for inst in workflow.nodes:
+        cls = nodes.get(inst.type)
+        if inst.id in ids and cls is not None and not inst.disabled and cls.is_source() \
+                and cls.time_domain != "virtual":
+            return "realtime"
+    return "deterministic"
+
+
 def validate_workflow(workflow: Workflow, nodes: NodeRegistry, types: TypeRegistry) -> ValidationReport:
     rep = ValidationReport()
     add = rep.issues.append
@@ -129,9 +163,31 @@ def validate_workflow(workflow: Workflow, nodes: NodeRegistry, types: TypeRegist
                 spec.validate(inst.parameters.get(name, spec.default))
             except ParameterError as exc:
                 add(Issue("error", "invalid_parameter", f"parameter '{name}': {exc}", node=inst.id))
+        t = inst.timing or {}
+        if "auto" in t and t["auto"] not in AUTO_POLICIES:
+            add(Issue("error", "invalid_timing", f"timing.auto must be one of {list(AUTO_POLICIES)}", node=inst.id))
+        if "busy" in t and t["busy"] not in BUSY_POLICIES:
+            add(Issue("error", "invalid_timing", f"timing.busy must be one of {list(BUSY_POLICIES)}", node=inst.id))
+        for key in ("queue_size", "max_parallel"):
+            if key in t and (not isinstance(t[key], int) or isinstance(t[key], bool) or t[key] < 1):
+                add(Issue("error", "invalid_timing", f"timing.{key} must be an integer >= 1", node=inst.id))
+        if t.get("busy") == "parallel" and not cls.concurrent_safe:
+            add(Issue("error", "invalid_timing",
+                      f"'{inst.type}' is not concurrent_safe, so busy='parallel' is not allowed", node=inst.id))
+
+    mode = (workflow.settings.get("timing") or {}).get("mode", "auto")
+    if mode not in MODES:
+        add(Issue("error", "invalid_timing", f"settings.timing.mode must be one of {list(MODES)}"))
+    elif mode == "deterministic":
+        for inst in workflow.nodes:
+            cls = nodes.get(inst.type)
+            if cls is not None and cls.is_source() and cls.time_domain != "virtual" and not inst.disabled:
+                add(Issue("error", "nondeterministic_source",
+                          f"'{inst.type}' is a realtime source and cannot run in deterministic mode", node=inst.id))
 
     by_id = {n.id: n for n in workflow.nodes}
     connected_inputs: dict[tuple[str, str], Connection] = {}
+    data_edges, all_edges = [], []
     for c in workflow.connections:
         src, dst = by_id.get(c.source.node), by_id.get(c.target.node)
         if src is None or dst is None:
@@ -139,18 +195,27 @@ def validate_workflow(workflow: Workflow, nodes: NodeRegistry, types: TypeRegist
             add(Issue("error", "dangling_connection", f"connection references unknown node '{missing}'",
                       connection=c.key))
             continue
-        tkey = (c.target.node, c.target.port)
-        if tkey in connected_inputs:
-            add(Issue("error", "multiple_connections",
-                      f"input '{c.target.port}' of '{c.target.node}' has more than one connection",
-                      node=c.target.node, connection=c.key, port=c.target.port))
-        connected_inputs[tkey] = c
-        if nodes.get(src.type) is None or nodes.get(dst.type) is None:
-            continue  # placeholder endpoints: keep the connection, cannot type-check it
+        scls, dcls = nodes.get(src.type), nodes.get(dst.type)
+        if scls is None or dcls is None:
+            continue  # placeholder endpoints: keep the connection, cannot check it
         reason = check_connection(src.type, c.source.port, dst.type, c.target.port, nodes, types)
         if reason:
             add(Issue("error", "incompatible_connection", reason, connection=c.key, node=c.target.node,
                       port=c.target.port))
+            continue
+        is_data = port_kind(dcls, c.target.port, "in") == "data"
+        boundary = dcls.state_boundary
+        if is_data:
+            tkey = (c.target.node, c.target.port)
+            if tkey in connected_inputs:
+                add(Issue("error", "multiple_connections",
+                          f"input '{c.target.port}' of '{c.target.node}' has more than one connection",
+                          node=c.target.node, connection=c.key, port=c.target.port))
+            connected_inputs[tkey] = c
+            if not boundary:
+                data_edges.append((c.source.node, c.target.node))
+        if not boundary:
+            all_edges.append((c.source.node, c.target.node))
 
     for inst in workflow.nodes:
         cls = nodes.get(inst.type)
@@ -161,9 +226,15 @@ def validate_workflow(workflow: Workflow, nodes: NodeRegistry, types: TypeRegist
                 add(Issue("error", "unconnected_input", f"required input '{name}' is not connected",
                           node=inst.id, port=name))
 
-    cycle = find_cycle([n.id for n in workflow.nodes], instantaneous_edges(workflow, nodes))
+    ids = [n.id for n in workflow.nodes]
+    cycle = find_cycle(ids, data_edges)
     if cycle:
         add(Issue("error", "instantaneous_cycle",
-                  "cycle without a state boundary (add a delay or memory node): " + " -> ".join(cycle),
+                  "data cycle without a state boundary (add a delay or memory node): " + " -> ".join(cycle),
                   node=cycle[0]))
+    else:
+        cycle = find_cycle(ids, all_edges)
+        if cycle:
+            add(Issue("warning", "event_cycle",
+                      "event cycle: may run until cancelled unless gated: " + " -> ".join(cycle), node=cycle[0]))
     return rep

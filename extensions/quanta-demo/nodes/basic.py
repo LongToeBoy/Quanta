@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 
-from quanta.sdk import Event, Input, Node, NodeError, Output, Parameter
+from quanta.sdk import Input, Node, NodeError, Output, Parameter
 
 
 class Constant(Node):
@@ -70,7 +70,7 @@ class Display(Node):
     def process(self, inputs, context):
         label = self.parameters["label"]
         text = f"{label}: {inputs['value']!r}" if label else repr(inputs["value"])
-        context.publish("display", {"text": text})
+        context.show("text", {"text": text})
         return {}
 
 
@@ -95,41 +95,37 @@ class Counter(Node):
 
 
 class Delay(Node):
-    """One-tick delay. A state boundary, so it may close feedback loops."""
+    """Clocked unit delay. Each @exec event publishes the value latched at that moment
+    (the input's previous publication), or ``initial`` before the first one. Its input never
+    causes an activation, so it is a state boundary and may close feedback loops."""
     identifier = "quanta.demo.delay"
     display_name = "Delay"
     category = "Demo/State"
-    inputs = {"value": Input("core.float")}
+    inputs = {"value": Input("core.float", optional=True)}
     outputs = {"value": Output("core.float")}
     parameters = {"initial": Parameter("float", default=0.0)}
-    stateful = True
+    auto = "never"
     state_boundary = True
     run_in_thread = False
 
-    def reset(self):
-        self._held = self.parameters["initial"]
-
-    def emit(self, context):
-        return {"value": self._held}
-
     def process(self, inputs, context):
-        self._held = inputs["value"]
-        return {}
+        return {"value": inputs.get("value", self.parameters["initial"])}
 
 
 class Wait(Node):
-    """Asynchronously waits, then emits an event. Useful for concurrency and cancellation tests."""
+    """Asynchronously waits, then passes its input through. For concurrency and cancellation tests."""
     identifier = "quanta.demo.wait"
     display_name = "Wait"
     category = "Demo/Time"
-    inputs = {"trigger": Input("core.any", optional=True)}
-    outputs = {"done": Output("core.event")}
+    inputs = {"value": Input("core.any", optional=True)}
+    outputs = {"value": Output("core.any")}
     parameters = {"seconds": Parameter("float", default=0.1, minimum=0.0, unit="s")}
     deterministic = False
+    concurrent_safe = True
 
     async def process(self, inputs, context):
         await asyncio.sleep(self.parameters["seconds"])
-        return {"done": Event("wait.done", payload=inputs.get("trigger"))}
+        return {"value": inputs.get("value")}
 
 
 class Fail(Node):

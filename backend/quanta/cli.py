@@ -9,7 +9,7 @@ from pathlib import Path
 
 from quanta import __version__
 from quanta.app import Quanta, default_extension_paths
-from quanta.engine.finite import WorkflowInvalid
+from quanta.engine import WorkflowInvalid
 from quanta.graph.io import WorkflowFormatError, load_workflow
 
 
@@ -75,19 +75,26 @@ def cmd_run(args) -> int:
         app.engine.listeners.append(lambda e: print(json.dumps(e, default=str), file=sys.stderr))
     else:
         app.engine.listeners.append(
-            lambda e: e["type"] == "node_publish" and print(f"[{e['node']}] {e['data'].get('text', e['data'])}"))
+            lambda e: e["type"] == "node_display" and print(f"[{e['node']}] {e['data'].get('text', e['data'])}"))
     try:
-        res = app.run_sync(wf, ticks=args.ticks, targets=args.target or None, fail_fast=args.fail_fast,
+        res = app.run_sync(wf, targets=args.target or None, fail_fast=args.fail_fast, mode=args.mode,
+                           until=args.until, max_activations=args.max_activations,
                            allow_side_effects=not args.no_side_effects)
     except WorkflowInvalid as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    except KeyboardInterrupt:
+        print("interrupted", file=sys.stderr)
+        return 130
     if args.json:
-        print(json.dumps({"run_id": res.run_id, "status": res.status, "ticks": res.ticks_completed,
+        print(json.dumps({"run_id": res.run_id, "status": res.status, "mode": res.mode,
+                          "activations": res.activations, "reason": res.reason,
                           "duration": res.duration, "nodes": {k: v.to_dict() for k, v in res.nodes.items()},
                           "outputs": res.outputs}, indent=2, default=repr))
     else:
-        print(f"run {res.run_id}: {res.status} ({res.ticks_completed} ticks, {res.duration * 1000:.1f} ms)")
+        why = f", {res.reason}" if res.reason else ""
+        print(f"run {res.run_id}: {res.status} ({res.mode}, {res.activations} activations, "
+              f"{res.duration * 1000:.1f} ms{why})")
         for nid, st in res.nodes.items():
             extra = f"  error: {st.error}" if st.error else f"  ({st.reason})" if st.reason else ""
             print(f"  {nid:16} {st.state:10} runs={st.executions}{extra}")
@@ -114,7 +121,10 @@ def main(argv: list[str] | None = None) -> int:
     sp.set_defaults(fn=cmd_validate)
     sp = sub.add_parser("run")
     sp.add_argument("workflow")
-    sp.add_argument("--ticks", type=int, default=1)
+    sp.add_argument("--mode", choices=("auto", "deterministic", "realtime"))
+    sp.add_argument("--until", choices=("quiescent", "cancelled"), default="quiescent",
+                    help="'cancelled' keeps the run alive until Ctrl+C")
+    sp.add_argument("--max-activations", type=int)
     sp.add_argument("--target", action="append")
     sp.add_argument("--fail-fast", action="store_true")
     sp.add_argument("--no-side-effects", action="store_true")

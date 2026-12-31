@@ -1,3 +1,4 @@
-from quanta.engine.finite import Engine, NodeState, NodeStats, Run, RunOptions, RunResult, WorkflowInvalid
+from quanta.engine.runtime import (Activation, Engine, NodeState, NodeStats, Run, RunOptions, RunResult,
+                                   WorkflowInvalid)
 
-__all__ = ["Engine", "NodeState", "NodeStats", "Run", "RunOptions", "RunResult", "WorkflowInvalid"]
+__all__ = ["Activation", "Engine", "NodeState", "NodeStats", "Run", "RunOptions", "RunResult", "WorkflowInvalid"]

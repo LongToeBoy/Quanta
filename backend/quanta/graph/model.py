@@ -27,6 +27,7 @@ class NodeInstance(_Open):
     position: Position = Field(default_factory=Position)
     parameters: dict[str, Any] = Field(default_factory=dict)
     disabled: bool = False
+    timing: dict[str, Any] = Field(default_factory=dict)  # auto, busy, queue_size, max_parallel
 
 
 class PortRef(_Open):

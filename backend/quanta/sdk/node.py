@@ -4,13 +4,15 @@ from __future__ import annotations
 import re
 from typing import Any, ClassVar, Mapping
 
-from quanta.sdk.ports import Input, Output, Parameter, ParameterError
+from quanta.sdk.ports import (AUTO_POLICIES, CONTROL_INPUTS, CONTROL_OUTPUTS, EventInput, EventOutput, Input,
+                              Output, Parameter, ParameterError)
 
 IDENTIFIER_RE = re.compile(r"^[a-z][a-z0-9_\-]*(\.[a-z][a-z0-9_\-]*)+$")
+PORT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 class NodeError(Exception):
-    """Raise from a node to report a user-facing failure (no traceback noise needed)."""
+    """Raise from a node to report a user-facing failure."""
 
 
 class Node:
@@ -22,14 +24,22 @@ class Node:
 
     inputs: ClassVar[dict[str, Input]] = {}
     outputs: ClassVar[dict[str, Output]] = {}
+    event_inputs: ClassVar[dict[str, EventInput]] = {}
+    event_outputs: ClassVar[dict[str, EventOutput]] = {}
     # Class attribute = schema. On instances, ``self.parameters`` holds the validated values.
     parameters: ClassVar[dict[str, Parameter]] = {}
 
+    # Automatic execution policy when @exec is not connected (see docs/TIMING.md).
+    # None = derived: "never" if the node declares event inputs, else "all_new" when data
+    # inputs are connected, else "once".
+    auto: ClassVar[str | None] = None
     stateful: ClassVar[bool] = False
     deterministic: ClassVar[bool] = True
     cacheable: ClassVar[bool] = False
     side_effects: ClassVar[bool] = False
     state_boundary: ClassVar[bool] = False
+    concurrent_safe: ClassVar[bool] = False
+    time_domain: ClassVar[str] = "realtime"  # sources only: "virtual" or "realtime"
     run_in_thread: ClassVar[bool] = True
     resources: ClassVar[dict[str, Any]] = {}
 
@@ -37,15 +47,16 @@ class Node:
         self.instance_id = instance_id
         self.parameters = type(self).resolve_parameters(parameters or {})  # type: ignore[misc]
 
-    # ----- lifecycle hooks (each may be sync or async) -----
+    # ----- lifecycle hooks (setup/process/teardown may be sync or async) -----
     def setup(self, context) -> Any:
         return None
 
     def process(self, inputs: dict[str, Any], context) -> Any:
-        raise NotImplementedError
+        """One activation. Return a dict of (a subset of) outputs, or None."""
+        return None
 
-    def emit(self, context) -> Any:
-        """State-boundary nodes: return outputs from held state at the start of a tick."""
+    async def generate(self, context) -> None:
+        """Sources only: long-running loop calling ``await context.emit(...)``."""
         raise NotImplementedError
 
     def reset(self) -> None:
@@ -56,6 +67,10 @@ class Node:
 
     def teardown(self, context) -> Any:
         return None
+
+    @classmethod
+    def is_source(cls) -> bool:
+        return cls.generate is not Node.generate
 
     # ----- parameters -----
     @classmethod
@@ -83,14 +98,25 @@ class Node:
         errs = []
         if not IDENTIFIER_RE.match(cls.identifier or ""):
             errs.append(f"identifier '{cls.identifier}' must be namespaced, lowercase, dot separated")
-        if cls.process is Node.process:
+        if cls.process is Node.process and not cls.is_source():
             errs.append("process() is not implemented")
-        if cls.state_boundary and cls.emit is Node.emit:
-            errs.append("state_boundary nodes must implement emit()")
-        for kind, ports, klass in (("input", cls.inputs, Input), ("output", cls.outputs, Output)):
+        if cls.auto is not None and cls.auto not in AUTO_POLICIES:
+            errs.append(f"auto must be one of {AUTO_POLICIES}")
+        if cls.time_domain not in ("virtual", "realtime"):
+            errs.append("time_domain must be 'virtual' or 'realtime'")
+        if cls.concurrent_safe and cls.stateful:
+            errs.append("stateful nodes cannot be concurrent_safe")
+        for kind, ports, klass in (("input", cls.inputs, Input), ("output", cls.outputs, Output),
+                                   ("event input", cls.event_inputs, EventInput),
+                                   ("event output", cls.event_outputs, EventOutput)):
             for name, port in ports.items():
                 if not isinstance(port, klass):
                     errs.append(f"{kind} '{name}' must be a {klass.__name__}")
+                if not PORT_RE.match(name):
+                    errs.append(f"{kind} name '{name}' is invalid (names starting with '@' are reserved)")
+        for a, b in ((cls.inputs, cls.event_inputs), (cls.outputs, cls.event_outputs)):
+            for name in set(a) & set(b):
+                errs.append(f"port name '{name}' is used for both data and events")
         for name, p in cls.parameters.items():
             if not isinstance(p, Parameter):
                 errs.append(f"parameter '{name}' must be a Parameter")
@@ -106,8 +132,14 @@ class Node:
             "version": cls.version,
             "inputs": [p.describe(n) for n, p in cls.inputs.items()],
             "outputs": [p.describe(n) for n, p in cls.outputs.items()],
+            "event_inputs": [p.describe(n) for n, p in cls.event_inputs.items()],
+            "event_outputs": [p.describe(n) for n, p in cls.event_outputs.items()],
+            "control_inputs": [{"name": n, "description": d} for n, d in CONTROL_INPUTS.items()],
+            "control_outputs": [{"name": n, "description": d} for n, d in CONTROL_OUTPUTS.items()],
             "parameters": [p.describe(n) for n, p in cls.parameters.items()],
             "flags": {"stateful": cls.stateful, "deterministic": cls.deterministic, "cacheable": cls.cacheable,
-                      "side_effects": cls.side_effects, "state_boundary": cls.state_boundary},
+                      "side_effects": cls.side_effects, "state_boundary": cls.state_boundary,
+                      "concurrent_safe": cls.concurrent_safe, "source": cls.is_source(),
+                      "time_domain": cls.time_domain if cls.is_source() else None, "auto": cls.auto},
             "resources": dict(cls.resources),
         }

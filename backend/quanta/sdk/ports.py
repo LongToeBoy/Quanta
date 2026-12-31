@@ -38,6 +38,34 @@ class Output:
 
 
 @dataclass(frozen=True)
+class EventInput:
+    """A named event (control) input. Each arriving event activates the node with ``ctx.event`` set."""
+
+    description: str = ""
+    display_name: str | None = None
+
+    def describe(self, name: str) -> dict:
+        return {"name": name, "display_name": self.display_name or name, "description": self.description}
+
+
+@dataclass(frozen=True)
+class EventOutput:
+    """A named event (control) output, fired with ``ctx.fire(name, payload)``."""
+
+    description: str = ""
+    display_name: str | None = None
+
+    def describe(self, name: str) -> dict:
+        return {"name": name, "display_name": self.display_name or name, "description": self.description}
+
+
+CONTROL_INPUTS = {"@exec": "Execution trigger", "@publish": "Publication trigger"}
+CONTROL_OUTPUTS = {"@done": "Fires after outputs are published", "@error": "Fires when an activation fails"}
+AUTO_POLICIES = ("all_new", "any_new", "once", "never")
+BUSY_POLICIES = ("queue", "drop", "latest", "parallel")
+
+
+@dataclass(frozen=True)
 class Parameter:
     """Declarative node configuration. ``control`` is a UI hint (e.g. "slider", "multiline")."""
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from quanta.engine.finite import Engine, RunResult
+from quanta.engine import Engine, Run, RunResult
 from quanta.extensions.loader import ExtensionManager, ExtensionRecord
 from quanta.graph.io import update_requirements
 from quanta.graph.model import Workflow
@@ -43,6 +43,9 @@ class Quanta:
 
     def stamp_requirements(self, workflow: Workflow) -> None:
         update_requirements(workflow, self.nodes, self.extensions.versions())
+
+    def prepare(self, workflow: Workflow, **options) -> Run:
+        return self.engine.prepare(workflow, **options)
 
     async def run(self, workflow: Workflow, **options) -> RunResult:
         return await self.engine.run(workflow, **options)

@@ -1,0 +1,1054 @@
+"""Event-driven execution engine (see docs/TIMING.md). Independent of any UI.
+
+Two modes share one set of contracts:
+* deterministic: discrete-event merge of virtual sources + delta cycles (reproducible order);
+* realtime: activations commit as they complete.
+"""
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import inspect
+import logging
+import threading
+import time
+import traceback as tb
+import uuid
+from collections import deque
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import Any, Callable
+
+from quanta.graph.model import Workflow
+from quanta.graph.validate import ValidationReport, port_kind, resolve_mode, validate_workflow
+from quanta.registry.nodes import NodeRegistry
+from quanta.runtime.context import ActivationContext, SourceContext
+from quanta.runtime.secrets import SecretStore
+from quanta.sdk.node import Node, NodeError
+from quanta.types.registry import TypeRegistry
+from quanta.types.values import Event, Meta
+
+log = logging.getLogger("quanta.engine")
+
+
+class NodeState(str, Enum):
+    IDLE = "idle"
+    WAITING = "waiting"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    DISABLED = "disabled"
+
+
+class WorkflowInvalid(Exception):
+    def __init__(self, report: ValidationReport, message: str | None = None) -> None:
+        self.report = report
+        msg = message or "; ".join(f"[{i.code}] {i.message}" for i in report.errors())
+        super().__init__(f"workflow is not executable: {msg}")
+
+
+@dataclass
+class NodeStats:
+    state: str = NodeState.IDLE.value
+    executions: int = 0
+    failures: int = 0
+    total_duration: float = 0.0
+    last_duration: float | None = None
+    last_started: float | None = None
+    last_finished: float | None = None
+    latency: float | None = None
+    rate: float | None = None
+    queue_depth: int = 0
+    queue_max: int = 0
+    dropped: int = 0
+    not_ready: int = 0
+    superseded: int = 0
+    domain_crossings: int = 0
+    counters: dict = field(default_factory=dict)
+    error: str | None = None
+    traceback: str | None = None
+    reason: str | None = None
+    inputs: dict = field(default_factory=dict)
+    outputs: dict = field(default_factory=dict)
+    _finishes: deque = field(default_factory=lambda: deque(maxlen=20), repr=False)
+
+    def to_dict(self) -> dict:
+        d = {f.name: getattr(self, f.name) for f in dataclasses.fields(self) if not f.name.startswith("_")}
+        d["counters"] = dict(self.counters)
+        return d
+
+    def finished(self) -> None:
+        self.last_finished = time.time()
+        self._finishes.append(self.last_finished)
+        if len(self._finishes) > 1:
+            span = self._finishes[-1] - self._finishes[0]
+            self.rate = (len(self._finishes) - 1) / span if span > 0 else None
+
+
+@dataclass
+class RunOptions:
+    targets: list[str] | None = None
+    until: str = "quiescent"  # or "cancelled"
+    mode: str | None = None  # override settings.timing.mode
+    fail_fast: bool = False
+    allow_side_effects: bool = True
+    validate_values: bool = True
+    inspect: bool = True
+    retain_all: bool = False
+    max_concurrency: int = 8
+    max_activations: int | None = None
+    trace: bool = False
+    stats_interval: float = 0.25
+
+
+@dataclass
+class RunResult:
+    run_id: str
+    status: str  # completed | failed | cancelled
+    mode: str
+    duration: float
+    activations: int
+    nodes: dict[str, NodeStats]
+    outputs: dict[str, dict[str, Any]]
+    trace: list[tuple] = field(default_factory=list)
+    reason: str | None = None
+
+    def output(self, node: str, port: str) -> Any:
+        return self.outputs[node][port]
+
+    @property
+    def failed_nodes(self) -> list[str]:
+        return [k for k, s in self.nodes.items() if s.state == NodeState.FAILED.value]
+
+
+Listener = Callable[[dict], None]
+
+
+class Engine:
+    def __init__(self, nodes: NodeRegistry, types: TypeRegistry, secrets: SecretStore | None = None,
+                 listeners: list[Listener] | None = None) -> None:
+        self.nodes, self.types = nodes, types
+        self.secrets = secrets or SecretStore()
+        self.listeners: list[Listener] = list(listeners or [])
+
+    def prepare(self, workflow: Workflow, **options: Any) -> "Run":
+        return Run(self, workflow, RunOptions(**options))
+
+    async def run(self, workflow: Workflow, **options: Any) -> RunResult:
+        run = self.prepare(workflow, **options)
+        try:
+            return await run.execute()
+        finally:
+            await run.close()
+
+    def run_sync(self, workflow: Workflow, **options: Any) -> RunResult:
+        return asyncio.run(self.run(workflow, **options))
+
+
+@dataclass
+class Activation:
+    node: str
+    cause: str  # exec | event | data | start
+    event: Event | None
+    inputs: dict
+    metas: dict
+    time: float | None
+    domain: str | None
+    tick: int | None
+    cause_seq: int | None
+    order: int
+    created: float = field(default_factory=time.time)
+
+
+class _Slot:
+    __slots__ = ("value", "meta", "waiting")
+
+    def __init__(self, value: Any, meta: Meta, waiting: set[str] | None) -> None:
+        self.value, self.meta, self.waiting = value, meta, waiting
+
+
+class _NodeRT:
+    def __init__(self, nid: str, cls: type[Node], inst: Node, cfg, order: int) -> None:
+        self.id, self.cls, self.inst, self.cfg, self.order = nid, cls, inst, cfg, order
+        self.disabled = cfg.disabled
+        t = cfg.timing or {}
+        self.data_in: dict[str, tuple[str, str]] = {}
+        self.exec_connected = False
+        self.publish_connected = False
+        self.auto_override = t.get("auto")
+        self.auto = "never"
+        self.busy = t.get("busy", "queue")
+        self.queue_size = int(t.get("queue_size", 16))
+        self.max_parallel = int(t.get("max_parallel", 1)) if self.busy == "parallel" else 1
+        self.consumed: dict[str, int] = {}
+        self.pending: deque[Activation] = deque()
+        self.running = 0
+        self.held: tuple | None = None
+        self.cycle_items: list[tuple] = []
+        self.space = asyncio.Event()
+        self.stats = NodeStats()
+        self.emit_count = 0
+
+
+class Run:
+    """One execution of a workflow. Single use: ``await run.execute()`` then ``await run.close()``."""
+
+    def __init__(self, engine: Engine, workflow: Workflow, options: RunOptions) -> None:
+        self.engine, self.workflow, self.options = engine, workflow, options
+        self.id = uuid.uuid4().hex[:12]
+        report = validate_workflow(workflow, engine.nodes, engine.types)
+        if not report.ok:
+            raise WorkflowInvalid(report)
+        self.report = report
+        by_id = {n.id: n for n in workflow.nodes}
+        if options.targets:
+            unknown = [t for t in options.targets if t not in by_id]
+            if unknown:
+                raise ValueError(f"unknown target nodes: {unknown}")
+            active, frontier = set(options.targets), list(options.targets)
+            while frontier:
+                nid = frontier.pop()
+                for c in workflow.connections:
+                    if c.target.node == nid and c.source.node not in active:
+                        active.add(c.source.node)
+                        frontier.append(c.source.node)
+        else:
+            active = set(by_id)
+        self.active = [n.id for n in workflow.nodes if n.id in active]
+        if options.mode in (None, "auto"):
+            wf = workflow if options.mode is None else workflow.model_copy(
+                update={"settings": {**workflow.settings, "timing": {"mode": "auto"}}})
+            self.mode = resolve_mode(wf, engine.nodes, self.active)
+        else:
+            self.mode = options.mode
+        if self.mode not in ("deterministic", "realtime"):
+            raise ValueError(f"unknown mode '{self.mode}'")
+        self.rt: dict[str, _NodeRT] = {}
+        for order, nid in enumerate(self.active):
+            cfg = by_id[nid]
+            cls = engine.nodes.get(cfg.type)
+            assert cls is not None
+            if self.mode == "deterministic" and cls.is_source() and cls.time_domain != "virtual" and not cfg.disabled:
+                raise WorkflowInvalid(report, f"'{nid}' is a realtime source and cannot run in deterministic mode")
+            self.rt[nid] = _NodeRT(nid, cls, cls(cfg.parameters, instance_id=nid), cfg, order)
+        if not options.allow_side_effects:
+            se = [nid for nid, r in self.rt.items() if r.cls.side_effects and not r.disabled]
+            if se:
+                raise WorkflowInvalid(report, f"side effects are not allowed in this run; nodes with side effects: {se}")
+
+        self.data_out: dict[tuple[str, str], list[tuple[str, str]]] = {}
+        self.event_out: dict[tuple[str, str], list[tuple[str, str]]] = {}
+        self.upstream: dict[str, set[str]] = {nid: set() for nid in self.rt}
+        has_out: set[str] = set()
+        for c in workflow.connections:
+            s, t = c.source.node, c.target.node
+            if s not in self.rt or t not in self.rt:
+                continue
+            tr = self.rt[t]
+            self.upstream[t].add(s)
+            has_out.add(s)
+            if port_kind(tr.cls, c.target.port, "in") == "data":
+                tr.data_in[c.target.port] = (s, c.source.port)
+                self.data_out.setdefault((s, c.source.port), []).append((t, c.target.port))
+            else:
+                self.event_out.setdefault((s, c.source.port), []).append((t, c.target.port))
+                if c.target.port == "@exec":
+                    tr.exec_connected = True
+                elif c.target.port == "@publish":
+                    tr.publish_connected = True
+        for r in self.rt.values():
+            r.auto = self._resolve_auto(r)
+        if options.retain_all:
+            self.retain = set(self.rt)
+        elif options.targets:
+            self.retain = set(options.targets)
+        else:
+            self.retain = {nid for nid in self.rt if nid not in has_out}
+        # A slot may be released early when every consumer is all_new (it never re-reads old data).
+        self.releasable: set[tuple[str, str]] = set()
+        for key, consumers in self.data_out.items():
+            if key[0] not in self.retain and all(self.rt[n].auto == "all_new" for n, _ in consumers):
+                self.releasable.add(key)
+
+        self.slots: dict[tuple[str, str], _Slot] = {}
+        self.outputs: dict[str, dict[str, Any]] = {}
+        self.trace: list[tuple] = []
+        self._seq = 0
+        self._act_order = 0
+        self._activations = 0
+        self._now: float | None = None
+        self._cancelled = False
+        self._cancel_reason: str | None = None
+        self._failfast = False
+        self._internal_error: BaseException | None = None
+        self._tasks: set[asyncio.Task] = set()
+        self._src_tasks: dict[str, asyncio.Task] = {}
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._loop_thread: int | None = None
+        self._wake: asyncio.Event | None = None
+        self._sem: asyncio.Semaphore | None = None
+        self._main_task: asyncio.Task | None = None
+        self._setup_ctx: dict[str, ActivationContext] = {}
+        self._stats_dirty: set[str] = set()
+        self._executed = False
+        self._closed = False
+        # deterministic mode
+        self._det_events: list[tuple] = []
+        self._det_dirty: set[str] = set()
+        self._carry: dict[str, list[Activation]] = {}
+        self._proposals: dict[str, tuple] = {}
+        self._src_finished: dict[str, BaseException | None] = {}
+        self._external: list[tuple] = []
+        for r in self.rt.values():
+            if r.disabled:
+                r.stats.state = NodeState.DISABLED.value
+
+    def _resolve_auto(self, r: _NodeRT) -> str:
+        if r.cls.is_source() or r.exec_connected:
+            return "never"
+        if r.auto_override:
+            return r.auto_override
+        if r.cls.auto:
+            return r.cls.auto
+        if r.cls.event_inputs:
+            return "never"
+        return "all_new" if r.data_in else "once"
+
+    # ----- observer events -----
+    def _emit(self, event: dict) -> None:
+        event = {"run_id": self.id, "time": time.time(), **event}
+        if self._loop is not None and threading.get_ident() != self._loop_thread:
+            self._loop.call_soon_threadsafe(self._dispatch, event)
+        else:
+            self._dispatch(event)
+
+    def _dispatch(self, event: dict) -> None:
+        for listener in self.engine.listeners:
+            try:
+                listener(event)
+            except Exception:
+                log.exception("event listener failed")
+
+    def _set_state(self, r: _NodeRT, state: NodeState, **extra: Any) -> None:
+        if r.stats.state != state.value or extra:
+            r.stats.state = state.value
+            self._emit({"type": "node_state", "node": r.id, "state": state.value, **extra})
+        self._stats_dirty.add(r.id)
+
+    def _on_loop(self, fn: Callable, *args: Any) -> None:
+        if self._loop is not None and threading.get_ident() != self._loop_thread:
+            self._loop.call_soon_threadsafe(fn, *args)
+        else:
+            fn(*args)
+
+    # ----- control (thread-safe) -----
+    def cancel(self, reason: str = "cancelled by user") -> None:
+        self._on_loop(self._cancel, reason)
+
+    def _cancel(self, reason: str) -> None:
+        if self._cancelled:
+            return
+        self._cancelled, self._cancel_reason = True, reason
+        for r in self.rt.values():
+            if r.running or r.stats.state == NodeState.RUNNING.value:
+                try:
+                    r.inst.cancel()
+                except Exception:
+                    log.exception("cancel hook of %s failed", r.id)
+            r.space.set()
+        for t in list(self._tasks):
+            t.cancel()
+        if self._main_task is not None:
+            self._main_task.cancel()
+        if self._wake is not None:
+            self._wake.set()
+
+    def set_parameter(self, node_id: str, name: str, value: Any) -> None:
+        self.rt[node_id].inst.set_parameter(name, value)
+
+    def send_event(self, node_id: str, port: str = "@exec", payload: Any = None) -> None:
+        """Deliver an event from outside the run (UI button, API call). Thread-safe."""
+        r = self.rt.get(node_id)
+        if r is None:
+            raise KeyError(f"unknown node '{node_id}'")
+        if port not in ("@exec", "@publish") and port not in r.cls.event_inputs:
+            raise KeyError(f"'{node_id}' has no event input '{port}'")
+        self._on_loop(self._send_event, node_id, port, payload)
+
+    def _send_event(self, node_id: str, port: str, payload: Any) -> None:
+        if self._cancelled:
+            return
+        if self.mode == "deterministic":
+            self._external.append((node_id, port, payload))
+            if self._wake is not None:
+                self._wake.set()
+        else:
+            self._spawn(self._deliver_external_rt(node_id, port, payload))
+
+    def _external_event(self, node_id: str, port: str, payload: Any) -> Event:
+        seq = self._next_seq()
+        t = time.time() if self.mode == "realtime" or self._now is None else self._now
+        if self.options.trace:
+            self.trace.append(("event", seq, "external", port, t, None))
+        return Event(name="external", payload=payload, time=t, seq=seq, domain="external", source="external",
+                     port=port)
+
+    def snapshot(self) -> dict:
+        return {"run_id": self.id, "mode": self.mode, "activations": self._activations,
+                "nodes": {nid: r.stats.to_dict() for nid, r in self.rt.items()}}
+
+    # ----- helpers -----
+    def _next_seq(self) -> int:
+        self._seq += 1
+        return self._seq
+
+    def _spawn(self, coro) -> asyncio.Task:
+        task = asyncio.ensure_future(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._task_done)
+        return task
+
+    def _task_done(self, task: asyncio.Task) -> None:
+        self._tasks.discard(task)
+        if not task.cancelled() and task.exception() is not None and self._internal_error is None:
+            self._internal_error = task.exception()
+            log.error("internal engine error", exc_info=task.exception())
+            self._cancel(f"internal engine error: {task.exception()!r}")
+        if self._wake is not None:
+            self._wake.set()
+
+    def _ctx_kw(self, r: _NodeRT) -> dict:
+        return {"run_id": self.id, "node_id": r.id, "secrets": self.engine.secrets, "emit_event": self._emit,
+                "is_cancelled": lambda: self._cancelled, "counters": r.stats.counters,
+                "settings": self.workflow.settings}
+
+    async def _call(self, inst: Node, method: str, *args: Any) -> Any:
+        fn = getattr(inst, method)
+        if inspect.iscoroutinefunction(fn):
+            return await fn(*args)
+        if method == "process" and type(inst).run_in_thread:
+            res = await asyncio.to_thread(fn, *args)
+        else:
+            res = fn(*args)
+        if inspect.isawaitable(res):
+            res = await res
+        return res
+
+    def _trigger_ports(self, r: _NodeRT) -> list[str]:
+        req = [p for p in r.data_in if not r.cls.inputs[p].optional]
+        return req or list(r.data_in)
+
+    def _ready(self, r: _NodeRT) -> bool:
+        """Data-driven readiness under the automatic policy."""
+        if r.disabled or r.auto not in ("all_new", "any_new"):
+            return False
+        def new(p: str) -> bool:
+            s = self.slots.get(r.data_in[p])
+            return s is not None and r.consumed.get(p) != s.meta.seq
+        if r.auto == "all_new":
+            return all(new(p) for p in self._trigger_ports(r))
+        required_ok = all(r.data_in[p] in self.slots for p in r.data_in if not r.cls.inputs[p].optional)
+        return required_ok and any(new(p) for p in r.data_in)
+
+    def _make_activation(self, r: _NodeRT, cause: str, ev: Event | None) -> Activation | None:
+        """Create an activation, latching (references to) the current input values."""
+        inputs, metas = {}, {}
+        for port, key in r.data_in.items():
+            s = self.slots.get(key)
+            if s is not None:
+                inputs[port], metas[port] = s.value, s.meta
+        missing = [p for p, spec in r.cls.inputs.items() if not spec.optional and p not in inputs]
+        if missing:
+            r.stats.not_ready += 1
+            self._stats_dirty.add(r.id)
+            return None
+        for port, key in r.data_in.items():
+            s = self.slots.get(key)
+            if s is None:
+                continue
+            r.consumed[port] = s.meta.seq
+            if s.waiting is not None:
+                s.waiting.discard(r.id)
+                if not s.waiting:
+                    del self.slots[key]  # every consumer has latched it; the activation keeps its reference
+        if ev is not None:
+            t, domain, tick, cseq = ev.time, ev.domain, ev.tick, ev.seq
+        elif metas:
+            keys = {(m.domain, m.tick) for m in metas.values()}
+            times = [m.time for m in metas.values() if m.time is not None]
+            t = max(times) if times else None
+            cseq = max(m.seq for m in metas.values())
+            if len(keys) == 1:
+                domain, tick = next(iter(keys))
+            else:
+                domain = tick = None
+                if len({d for d, _ in keys if d is not None}) > 1:
+                    r.stats.domain_crossings += 1
+        else:
+            t, domain, tick, cseq = self._now, None, None, None
+        self._activations += 1
+        self._act_order += 1
+        if self.options.max_activations is not None and self._activations > self.options.max_activations:
+            self._cancel(f"max_activations ({self.options.max_activations}) reached")
+            return None
+        if self.options.trace:
+            self.trace.append(("activate", r.id, cause, cseq))
+        return Activation(r.id, cause, ev, inputs, metas, t, domain, tick, cseq, self._act_order)
+
+    def _check_outputs(self, r: _NodeRT, result: Any) -> dict[str, Any]:
+        if result is None:
+            return {}
+        if not isinstance(result, Mapping):
+            raise NodeError(f"must return a dict of outputs, got {type(result).__name__}")
+        declared = r.cls.outputs
+        for k, v in result.items():
+            if k not in declared:
+                raise NodeError(f"returned undeclared output '{k}'")
+            if self.options.validate_values and not self.engine.types.validate_value(declared[k].type, v):
+                raise NodeError(f"output '{k}' produced {type(v).__name__}, which is not a valid '{declared[k].type}'")
+        return dict(result)
+
+    def _check_fired(self, r: _NodeRT, fired: list) -> None:
+        for port, _, _ in fired:
+            if port not in r.cls.event_outputs:
+                raise NodeError(f"fired undeclared event output '{port}'")
+
+    def _record(self, r: _NodeRT, kind: str, port_types: dict, values: dict, metas: dict | None = None) -> None:
+        if not self.options.inspect:
+            return
+        types = self.engine.types
+        rec = {}
+        for port, value in values.items():
+            t = port_types[port].type
+            info = types.inspect(t, value)
+            info["preview"] = types.preview(t, value)
+            if metas and port in metas:
+                info["meta"] = metas[port].to_dict()
+            rec[port] = info
+        setattr(r.stats, kind, rec)
+
+    async def _invoke(self, r: _NodeRT, act: Activation) -> tuple[dict, list]:
+        ctx = ActivationContext(cause=act.cause, event=act.event, metas=act.metas, time=act.time,
+                                domain=act.domain, tick=act.tick, cause_seq=act.cause_seq, **self._ctx_kw(r))
+        st = r.stats
+        self._set_state(r, NodeState.RUNNING)
+        st.last_started = time.time()
+        self._record(r, "inputs", r.cls.inputs, act.inputs, act.metas)
+        t0 = time.perf_counter()
+        assert self._sem is not None
+        async with self._sem:
+            res = await self._call(r.inst, "process", act.inputs, ctx)
+        st.last_duration = time.perf_counter() - t0
+        st.total_duration += st.last_duration
+        st.executions += 1
+        outputs = self._check_outputs(r, res)
+        self._check_fired(r, ctx.fired)
+        self._record(r, "outputs", r.cls.outputs, outputs)
+        return outputs, ctx.fired
+
+    def _fail(self, r: _NodeRT, act: Activation | None, exc: BaseException) -> list:
+        st = r.stats
+        st.failures += 1
+        st.error = str(exc) or type(exc).__name__
+        st.traceback = "".join(tb.format_exception(type(exc), exc, exc.__traceback__))
+        st.finished()
+        self._set_state(r, NodeState.FAILED, error=st.error)
+        base = (act.time, act.domain, act.tick) if act else (self._now, None, None)
+        deliveries = self._make_events(r, "@error", st.error, *base)
+        if self.options.fail_fast and not self._cancelled:
+            self._failfast = True
+            self._cancel(f"fail_fast: '{r.id}' failed")
+        return deliveries
+
+    def _make_events(self, r: _NodeRT, port: str, payload: Any, t: float | None, domain: str | None,
+                     tick: int | None) -> list:
+        seq = self._next_seq()
+        if self.options.trace:
+            self.trace.append(("event", seq, r.id, port, t, tick))
+        ev = Event(name=port, payload=payload, time=time.time() if t is None else t, seq=seq, domain=domain,
+                   tick=tick, source=r.id)
+        return [(tn, tp, dataclasses.replace(ev, port=tp)) for tn, tp in self.event_out.get((r.id, port), [])]
+
+    def _commit(self, r: _NodeRT, act: Activation | None, outputs: dict, fired: list, base: tuple,
+                done: bool = True) -> tuple[list[str], list]:
+        """Publish outputs (one step), then create the events. Data always precedes events."""
+        t, domain, tick, cause = base
+        dirty: list[str] = []
+        for port in r.cls.outputs:
+            if port not in outputs:
+                continue
+            value = outputs[port]
+            seq = self._next_seq()
+            key = (r.id, port)
+            consumers = self.data_out.get(key, [])
+            waiting = {n for n, _ in consumers if not self.rt[n].disabled} if key in self.releasable else None
+            self.slots[key] = _Slot(value, Meta(seq, t, domain, tick, f"{r.id}.{port}", cause), waiting)
+            if waiting is not None and not waiting:
+                del self.slots[key]
+            if r.id in self.retain:
+                self.outputs.setdefault(r.id, {})[port] = value
+            if self.options.trace:
+                self.trace.append(("publish", seq, r.id, port, t, tick, repr(value)[:200]))
+            for n, _ in consumers:
+                if n not in dirty:
+                    dirty.append(n)
+        if outputs:
+            self._emit({"type": "node_publish", "node": r.id, "ports": [p for p in r.cls.outputs if p in outputs],
+                        "seq": self._seq, "time": t, "tick": tick, "domain": domain})
+        deliveries: list = []
+        for port, payload, ov in fired:
+            deliveries += self._make_events(r, port, payload, t if ov.get("time") is None else ov["time"],
+                                            ov.get("domain") or domain, tick if ov.get("tick") is None else ov["tick"])
+        if done:
+            deliveries += self._make_events(r, "@done", None, t, domain, tick)
+        if act is not None:
+            r.stats.latency = time.time() - act.created
+        r.stats.finished()
+        self._stats_dirty.add(r.id)
+        return dirty, deliveries
+
+    def _hold_or_commit(self, r: _NodeRT, act: Activation, outputs: dict, fired: list) -> tuple[list[str], list]:
+        if r.publish_connected:
+            if r.held is not None:
+                r.stats.superseded += 1
+            r.held = (act, outputs, fired)
+            r.stats.finished()
+            return [], []
+        return self._commit(r, act, outputs, fired, (act.time, act.domain, act.tick, act.cause_seq))
+
+    def _publish_held(self, r: _NodeRT, ev: Event) -> tuple[list[str], list]:
+        if r.held is None:
+            return [], []
+        act, outputs, fired = r.held
+        r.held = None
+        return self._commit(r, act, outputs, fired, (act.time, act.domain, act.tick, act.cause_seq))
+
+    # ===== realtime mode =====
+    def _react_rt(self, dirty: list[str], deliveries: list) -> list[Activation]:
+        """Create (and latch) the activations caused by one commit, synchronously."""
+        acts: list[Activation] = []
+        for nid in dirty:
+            r = self.rt[nid]
+            if self._ready(r):
+                a = self._make_activation(r, "data", None)
+                if a:
+                    acts.append(a)
+        for tn, tp, ev in deliveries:
+            r = self.rt[tn]
+            if r.disabled or self._cancelled:
+                continue
+            if tp == "@publish":
+                acts += self._react_rt(*self._publish_held(r, ev))
+                continue
+            a = self._make_activation(r, "exec" if tp == "@exec" else "event", ev)
+            if a:
+                acts.append(a)
+        return acts
+
+    def _cap(self, r: _NodeRT) -> int:
+        return r.max_parallel if r.busy == "parallel" else 1
+
+    async def _admit_rt(self, act: Activation) -> None:
+        r = self.rt[act.node]
+        if self._cancelled:
+            return
+        if r.running < self._cap(r) and not r.pending:
+            self._start_rt(r, act)
+            return
+        st = r.stats
+        if r.busy == "drop":
+            st.dropped += 1
+        elif r.busy == "latest":
+            if r.pending:
+                r.pending.clear()
+                st.dropped += 1
+            r.pending.append(act)
+        else:  # queue / parallel: bounded FIFO with backpressure
+            while len(r.pending) >= r.queue_size and not self._cancelled:
+                r.space.clear()
+                await r.space.wait()
+            if self._cancelled:
+                return
+            if r.running < self._cap(r) and not r.pending:
+                self._start_rt(r, act)
+                return
+            r.pending.append(act)
+        st.queue_depth = len(r.pending)
+        st.queue_max = max(st.queue_max, st.queue_depth)
+        self._stats_dirty.add(r.id)
+
+    def _start_rt(self, r: _NodeRT, act: Activation) -> None:
+        r.running += 1
+        self._spawn(self._run_act_rt(r, act))
+
+    async def _run_act_rt(self, r: _NodeRT, act: Activation) -> None:
+        acts: list[Activation] = []
+        try:
+            try:
+                outputs, fired = await self._invoke(r, act)
+            except asyncio.CancelledError:
+                self._set_state(r, NodeState.CANCELLED, reason=self._cancel_reason or "cancelled")
+                raise
+            except Exception as exc:
+                acts = self._react_rt([], self._fail(r, act, exc))
+            else:
+                acts = self._react_rt(*self._hold_or_commit(r, act, outputs, fired))
+                self._set_state(r, NodeState.RUNNING if r.pending or r.running > 1 else NodeState.COMPLETED)
+        finally:
+            r.running -= 1
+            while r.pending and r.running < self._cap(r) and not self._cancelled:
+                self._start_rt(r, r.pending.popleft())
+            r.stats.queue_depth = len(r.pending)
+            r.space.set()
+        for a in acts:
+            await self._admit_rt(a)
+
+    async def _deliver_external_rt(self, node_id: str, port: str, payload: Any) -> None:
+        ev = self._external_event(node_id, port, payload)
+        for a in self._react_rt([], [(node_id, port, ev)]):
+            await self._admit_rt(a)
+
+    async def _source_emit_rt(self, r: _NodeRT, outputs: dict, events: dict, t, tick, domain) -> None:
+        if self._cancelled:
+            raise asyncio.CancelledError()
+        outputs = self._check_outputs(r, outputs)
+        fired = [(p, v, {}) for p, v in events.items()]
+        self._check_fired(r, fired)
+        r.emit_count += 1
+        r.stats.executions += 1
+        self._record(r, "outputs", r.cls.outputs, outputs)
+        dirty, deliveries = self._commit(r, None, outputs, fired, (t, domain or r.id, tick, None), done=False)
+        for a in self._react_rt(dirty, deliveries):
+            await self._admit_rt(a)
+
+    async def _main_rt(self) -> None:
+        self._start_sources()
+        for r in self.rt.values():
+            if r.auto == "once" and not r.disabled:
+                a = self._make_activation(r, "start", None)
+                if a:
+                    await self._admit_rt(a)
+        while not self._cancelled:
+            if not self._tasks and self.options.until != "cancelled":
+                return
+            self._wake.clear()
+            await self._wake.wait()
+
+    # ===== sources (both modes) =====
+    def _start_sources(self) -> None:
+        for r in self.rt.values():
+            if r.cls.is_source() and not r.disabled:
+                self._src_tasks[r.id] = self._spawn(self._source_task(r))
+
+    async def _source_task(self, r: _NodeRT) -> None:
+        emit = (lambda *a: self._source_emit_det(r, *a)) if self.mode == "deterministic" else \
+            (lambda *a: self._source_emit_rt(r, *a))
+        ctx = SourceContext(emit=emit, **self._ctx_kw(r))
+        self._set_state(r, NodeState.RUNNING)
+        r.stats.last_started = time.time()
+        error: BaseException | None = None
+        try:
+            await r.inst.generate(ctx)
+        except asyncio.CancelledError:
+            self._set_state(r, NodeState.CANCELLED, reason=self._cancel_reason or "cancelled")
+            raise
+        except Exception as exc:
+            error = exc
+        if self.mode == "deterministic":
+            self._src_finished[r.id] = error
+            self._wake.set()
+            return
+        if error is not None:
+            deliveries = self._fail(r, None, error)
+        else:
+            self._set_state(r, NodeState.COMPLETED)
+            deliveries = self._make_events(r, "@done", None, self._now, r.id, None)
+        for a in self._react_rt([], deliveries):
+            await self._admit_rt(a)
+
+    # ===== deterministic mode =====
+    async def _source_emit_det(self, r: _NodeRT, outputs: dict, events: dict, t, tick, domain) -> None:
+        if self._cancelled:
+            raise asyncio.CancelledError()
+        outputs = self._check_outputs(r, outputs)
+        fired = [(p, v, {}) for p, v in events.items()]
+        self._check_fired(r, fired)
+        fut = asyncio.get_running_loop().create_future()
+        r.emit_count += 1
+        self._proposals[r.id] = (t, r.order, r.emit_count, outputs, fired, tick, domain, fut)
+        self._wake.set()
+        await fut
+
+    def _det_absorb(self, dirty: list[str], deliveries: list) -> None:
+        self._det_dirty.update(dirty)
+        self._det_events.extend(deliveries)
+
+    def _admit_det(self, r: _NodeRT, acts: list[Activation]) -> list[Activation]:
+        """Apply the busy policy to one node's activations of a delta cycle (all arrive together)."""
+        if not acts:
+            return []
+        st = r.stats
+        if r.busy == "drop":
+            st.dropped += len(acts) - 1
+            run = acts[:1]
+        elif r.busy == "latest":
+            st.dropped += max(0, len(acts) - 2)
+            run = acts if len(acts) <= 2 else [acts[0], acts[-1]]
+        elif r.busy == "parallel":
+            run = acts
+        else:
+            limit = 1 + r.queue_size
+            run, rest = acts[:limit], acts[limit:]
+            if rest:
+                self._carry[r.id] = rest  # backpressure: deferred to the next delta cycle, snapshot kept
+        st.queue_depth = max(0, len(run) - 1)
+        st.queue_max = max(st.queue_max, st.queue_depth)
+        return run
+
+    async def _run_node_det(self, r: _NodeRT, acts: list[Activation]) -> list[tuple]:
+        out = []
+        if r.busy == "parallel":
+            sem = asyncio.Semaphore(r.max_parallel)
+            async def one(a: Activation):
+                async with sem:
+                    try:
+                        return (a, await self._invoke(r, a), None)
+                    except Exception as exc:
+                        if self.options.fail_fast:
+                            self._fail(r, a, exc)
+                            raise asyncio.CancelledError() from None
+                        return (a, None, exc)
+            return list(await asyncio.gather(*(one(a) for a in acts)))
+        for a in acts:
+            try:
+                out.append((a, await self._invoke(r, a), None))
+            except Exception as exc:
+                if self.options.fail_fast:
+                    self._fail(r, a, exc)  # stop now instead of at the end of the delta cycle
+                    raise asyncio.CancelledError() from None
+                out.append((a, None, exc))
+        return out
+
+    async def _settle(self, start: list[Activation] | None = None) -> None:
+        """Run delta cycles until nothing new is created."""
+        new: dict[str, list[Activation]] = {}
+        for a in start or []:
+            new.setdefault(a.node, []).append(a)
+        while not self._cancelled:
+            publish: list[tuple[_NodeRT, Event]] = []
+            events, self._det_events = sorted(self._det_events, key=lambda d: d[2].seq), []
+            for tn, tp, ev in events:
+                r = self.rt[tn]
+                if r.disabled:
+                    continue
+                if tp == "@publish":
+                    publish.append((r, ev))
+                    continue
+                a = self._make_activation(r, "exec" if tp == "@exec" else "event", ev)
+                if a:
+                    new.setdefault(tn, []).append(a)
+            dirty, self._det_dirty = sorted(self._det_dirty, key=lambda n: self.rt[n].order), set()
+            for nid in dirty:
+                if self._ready(self.rt[nid]):
+                    a = self._make_activation(self.rt[nid], "data", None)
+                    if a:
+                        new.setdefault(nid, []).append(a)
+            batches = []
+            for nid in sorted(set(new) | set(self._carry), key=lambda n: self.rt[n].order):
+                acts = self._carry.pop(nid, []) + new.get(nid, [])
+                run = self._admit_det(self.rt[nid], acts)
+                if run:
+                    batches.append((self.rt[nid], run))
+            new = {}
+            if not batches and not publish:
+                return
+            results = await asyncio.gather(*(self._run_node_det(r, acts) for r, acts in batches))
+            if self._cancelled:
+                return
+            items = []
+            for r, ev in publish:
+                items.append((r.order, -1, ev.seq, "publish", r, ev))
+            for (r, _), res in zip(batches, results):
+                for a, ok, exc in res:
+                    items.append((r.order, a.order, 0, "result", r, (a, ok, exc)))
+            items.sort(key=lambda i: i[:3])
+            for _, _, _, kind, r, payload in items:
+                if kind == "publish":
+                    self._det_absorb(*self._publish_held(r, payload))
+                    continue
+                a, ok, exc = payload
+                if exc is not None:
+                    self._det_absorb([], self._fail(r, a, exc))
+                else:
+                    self._det_absorb(*self._hold_or_commit(r, a, *ok))
+            for r, _ in batches:
+                if r.stats.state == NodeState.RUNNING.value:
+                    self._set_state(r, NodeState.COMPLETED)
+
+    async def _main_det(self) -> None:
+        start = []
+        for r in self.rt.values():
+            if r.auto == "once" and not r.disabled:
+                a = self._make_activation(r, "start", None)
+                if a:
+                    start.append(a)
+        await self._settle(start)
+        self._start_sources()
+        while not self._cancelled:
+            live = [n for n, t in self._src_tasks.items() if n not in self._src_finished and not t.done()]
+            if not self._external and any(n not in self._proposals for n in live):
+                self._wake.clear()
+                await self._wake.wait()
+                continue
+            if self._src_finished:
+                for nid in sorted(self._src_finished, key=lambda n: self.rt[n].order):
+                    r, error = self.rt[nid], self._src_finished[nid]
+                    if error is not None:
+                        self._det_absorb([], self._fail(r, None, error))
+                    else:
+                        self._set_state(r, NodeState.COMPLETED)
+                        self._det_absorb([], self._make_events(r, "@done", None, self._now, r.id, None))
+                    self._src_tasks.pop(nid, None)
+                self._src_finished.clear()
+                await self._settle()
+                continue
+            if self._external:
+                ext, self._external = self._external, []
+                for nid, port, payload in ext:
+                    ev = self._external_event(nid, port, payload)
+                    if port == "@publish":
+                        self._det_absorb(*self._publish_held(self.rt[nid], ev))
+                    else:
+                        self._det_events.append((nid, port, ev))
+                await self._settle()
+                continue
+            if not self._proposals:
+                if self.options.until != "cancelled":
+                    return
+                self._wake.clear()
+                await self._wake.wait()
+                continue
+            now = self._now
+            nid = min(self._proposals, key=lambda n: (
+                self._proposals[n][0] if self._proposals[n][0] is not None else (now or 0.0), self._proposals[n][1],
+                self._proposals[n][2]))
+            t, _, _, outputs, fired, tick, domain, fut = self._proposals.pop(nid)
+            r = self.rt[nid]
+            if t is not None:
+                self._now = t
+            r.stats.executions += 1
+            self._record(r, "outputs", r.cls.outputs, outputs)
+            self._det_absorb(*self._commit(r, None, outputs, fired, (self._now, domain or r.id, tick, None),
+                                           done=False))
+            await self._settle()
+            if not fut.done():
+                fut.set_result(None)
+
+    # ===== lifecycle =====
+    async def _setup_all(self) -> bool:
+        ok = True
+        for r in self.rt.values():
+            if r.disabled:
+                continue
+            ctx = ActivationContext(cause="setup", event=None, metas={}, time=None, domain=None, tick=None,
+                                    cause_seq=None, **self._ctx_kw(r))
+            self._setup_ctx[r.id] = ctx
+            try:
+                await self._call(r.inst, "setup", ctx)
+                if r.cls.stateful:
+                    r.inst.reset()
+            except Exception as exc:
+                self._fail(r, None, exc)
+                r.stats.reason = "setup failed"
+                ok = False
+        return ok
+
+    async def _stats_pump(self) -> None:
+        while True:
+            await asyncio.sleep(self.options.stats_interval)
+            self._flush_stats()
+
+    def _flush_stats(self) -> None:
+        if self._stats_dirty:
+            dirty, self._stats_dirty = self._stats_dirty, set()
+            self._emit({"type": "node_stats", "stats": {n: self.rt[n].stats.to_dict() for n in dirty}})
+
+    async def execute(self) -> RunResult:
+        if self._executed:
+            raise RuntimeError("a Run can only be executed once; prepare a new one")
+        self._executed = True
+        self._loop, self._loop_thread = asyncio.get_running_loop(), threading.get_ident()
+        self._wake = asyncio.Event()
+        self._sem = asyncio.Semaphore(max(1, self.options.max_concurrency))
+        start = time.perf_counter()
+        self._emit({"type": "run_started", "workflow": self.workflow.id, "mode": self.mode, "nodes": self.active,
+                    "until": self.options.until})
+        pump = asyncio.ensure_future(self._stats_pump())
+        try:
+            if await self._setup_all() and not self._cancelled:
+                main = self._main_det() if self.mode == "deterministic" else self._main_rt()
+                self._main_task = asyncio.ensure_future(main)
+                try:
+                    await self._main_task
+                except asyncio.CancelledError:
+                    if not self._cancelled:
+                        raise
+        finally:
+            pump.cancel()
+            for t in list(self._tasks):
+                t.cancel()
+            if self._tasks:
+                await asyncio.gather(*self._tasks, return_exceptions=True)
+            for p in self._proposals.values():
+                if not p[-1].done():
+                    p[-1].cancel()
+        self._finalize_states()
+        self._flush_stats()
+        failed = any(r.stats.failures for r in self.rt.values())
+        if self._internal_error is not None or self._failfast or (failed and not self._cancelled):
+            status = "failed"
+        elif self._cancelled:
+            status = "cancelled"
+        else:
+            status = "failed" if failed else "completed"
+        res = RunResult(self.id, status, self.mode, time.perf_counter() - start, self._activations,
+                        {nid: r.stats for nid, r in self.rt.items()}, self.outputs, self.trace,
+                        self._cancel_reason)
+        self._emit({"type": "run_finished", "status": status, "duration": res.duration, "reason": res.reason,
+                    "activations": res.activations})
+        return res
+
+    def _finalize_states(self) -> None:
+        failed = {nid for nid, r in self.rt.items() if r.stats.failures}
+        for r in self.rt.values():
+            st = r.stats
+            if r.disabled:
+                continue
+            if st.state == NodeState.RUNNING.value:
+                self._set_state(r, NodeState.CANCELLED, reason=self._cancel_reason or "cancelled")
+            elif st.executions == 0 and not st.failures and st.state != NodeState.CANCELLED.value:
+                bad = sorted(self.upstream[r.id] & failed)
+                off = sorted(n for n in self.upstream[r.id] if self.rt[n].disabled)
+                if bad or off:
+                    st.reason = f"upstream node '{bad[0]}' failed" if bad else f"upstream node '{off[0]}' is disabled"
+                    self._set_state(r, NodeState.CANCELLED, reason=st.reason)
+                elif self._cancelled:
+                    st.reason = self._cancel_reason or "cancelled"
+                    self._set_state(r, NodeState.CANCELLED, reason=st.reason)
+                elif r.cls.is_source():
+                    pass
+                else:
+                    st.reason = "never activated"
+            st.queue_depth = len(r.pending)
+
+    async def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        for nid, ctx in self._setup_ctx.items():
+            try:
+                await self._call(self.rt[nid].inst, "teardown", ctx)
+            except Exception:
+                log.exception("teardown of %s failed", nid)

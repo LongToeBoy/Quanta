@@ -1,0 +1,214 @@
+# QUANTA execution timing
+
+This document replaces the tick model in ARCHITECTURE.md section 4. It implements the
+"Programmable Execution Timing" amendment and its simplification. The engine delivers data and
+events reliably and in a defined order. The workflow author decides what is temporally correct.
+The engine never guesses synchronization intent.
+
+## 1. Two kinds of ports
+
+| | Data ports | Event ports |
+|---|---|---|
+| Declared with | `Input`, `Output` | `EventInput`, `EventOutput` |
+| Carries | the latest published value (any Python object, no copy) | discrete occurrences (`Event`) |
+| Fan-in | one connection per input | any number of connections (merged in delivery order) |
+| UI | round socket, colored by type | diamond socket, white |
+
+Every node also has **implicit control ports**, named with a leading `@` so they cannot clash
+with declared ports:
+
+* `@exec` (event in): the execution trigger.
+* `@publish` (event in): the publication trigger.
+* `@done` (event out): fires after an activation completes and its outputs are published.
+* `@error` (event out): fires after an activation fails.
+
+A clock tick, a completion event and a custom event output are the same kind of thing. Any
+event output can drive any event input.
+
+## 2. Activations
+
+An **activation** is one execution of `process()`. Its *cause* is one of:
+
+* an event arriving on `@exec`,
+* an event arriving on a declared event input (`ctx.event.port` names it),
+* new data, under the node's automatic policy,
+* the run start, for automatic nodes with no data inputs.
+
+**Automatic policy.** It applies only while `@exec` is not connected, and is declared on the
+class with `auto = ...`. A workflow instance can override it in `timing.auto`.
+
+* `all_new` (default when the node has data inputs): activate when every connected required
+  input has a value published since this node's previous activation.
+* `any_new`: activate when at least one connected input is new and every required input has
+  a value.
+* `once` (default when the node has no data inputs): activate once at run start.
+* `never` (default when the node declares event inputs): activate only on events.
+
+**Input latching.** The data inputs are snapshotted when the activation is *created*, not when
+it starts running. The snapshot holds references to values, not copies. When an event activates
+a node whose required inputs have no value yet, the activation is skipped and counted as
+`not_ready`. It never waits silently.
+
+**Publication.**
+1. When `process()` returns, its outputs are committed to the output slots in one step.
+2. Only after that are its events (`ctx.fire(...)`, then `@done`) delivered.
+3. If `@publish` is connected, the results are held instead. A `@publish` event commits the
+   most recent held results, and `@done` follows. Results that were never published are
+   counted as `superseded`.
+
+The engine guarantees: **every value an activation published is visible before any event it
+emitted is delivered.**
+
+**Returning less.** An activation may return a subset of its outputs. Only those slots update,
+so downstream `all_new` consumers wait. That is the gating primitive.
+
+## 3. When a node is busy
+
+"Busy" means the node already has an activation running or queued. `timing.busy` sets the
+policy per instance:
+
+| Policy | Behavior | Counters |
+|---|---|---|
+| `queue` (default) | FIFO of `timing.queue_size` (default 16). When full, the deliverer waits: backpressure. | `queued` |
+| `drop` | Discard activations that arrive while busy. | `dropped` |
+| `latest` | Keep only one pending activation; a newer one replaces it. | `dropped` |
+| `parallel` | Up to `timing.max_parallel` activations at once. Only for classes with `concurrent_safe = True`. | |
+
+Stateful nodes default to non-concurrent execution, and validation rejects `parallel` for them.
+
+In deterministic mode, all activations created for one node in a delta cycle arrive together,
+and the first one finds the node idle. So `drop` runs the first and drops the rest; `latest`
+runs the first and the last; `queue` runs up to `1 + queue_size` in order and defers the rest,
+with their snapshots, to the next delta cycle (backpressure without blocking); `parallel` runs
+them all, at most `max_parallel` at once.
+Backpressure inside a feedback loop can deadlock; that is the workflow author's responsibility,
+and the inspector shows the full queue.
+
+## 4. Metadata
+
+Every published value and every event carries metadata. Payloads are never wrapped or copied:
+`inputs["x"]` is the producer's object itself. Metadata travels beside it.
+
+```
+seq      global, strictly increasing per run (defines the order of everything)
+time     time of the cause (virtual or wall seconds, set by the source)
+domain   clock-domain id (by default, the source node id), or None if mixed
+tick     tick index within the domain, or None
+source   producing node and port
+cause    seq of the event that caused the activation
+```
+
+* An activation inherits `time`/`domain`/`tick` from its cause.
+* A data-driven activation inherits them only when every latched input agrees. Otherwise
+  `domain` and `tick` are `None`, and the activation counts as a `domain_crossing`.
+* Nodes read per-input metadata through `ctx.meta(port)`. Matching ticks, timestamps or FIFO
+  consumption is the job of ordinary extension nodes built on this metadata.
+
+## 5. Sources and clocks
+
+A **source** is a node that overrides `async def generate(self, ctx)`. It runs for the whole
+run and calls `await ctx.emit(outputs={...}, events=[...], time=..., tick=...)`. Each emit is
+committed like an activation: data first, then events. A source's `@done` fires once, when
+`generate()` returns (for example, when a replay reaches the end of its data). Each source declares `time_domain`:
+
+* `virtual`: time comes from the data or a counter, never from the wall clock. Virtual,
+  historical-replay and derived clocks are virtual sources.
+* `realtime`: emission times follow the wall clock or external input. Real-time and
+  external-event clocks are realtime sources.
+
+Clocks are ordinary nodes shipped by an ordinary extension (`quanta.timing`): Virtual Clock,
+Realtime Clock, Manual Trigger, Divider, Barrier, Gate, Counter. A tick is just an event with a
+`tick` index; no tick maps to a fixed amount of physical time. Several clocks in one workflow are
+independent domains.
+
+**Missed ticks.** A realtime clock that falls behind follows its own `missed` parameter (`skip`
+or `catch_up`) and reports `missed_ticks`. The core never retimes events.
+
+**External input.** `run.send_event(node, port, payload)` delivers an event from outside the
+run (the UI's manual-trigger button, an API call). It lets runs that wait on external input stay
+alive (`until="cancelled"`).
+
+## 6. Run modes
+
+`settings.timing.mode` is `auto` (the default), `deterministic` or `realtime`. In `auto`, the
+mode is `deterministic` when every active source is `virtual`, and `realtime` otherwise. The
+resolved mode is reported in `run_started`.
+
+### Deterministic: discrete events plus delta cycles
+
+1. Every source proposes its next emission. The engine takes the one with the smallest
+   `(time, source order, source seq)`, where source order is the node order in the workflow
+   file. A source cannot get ahead: it stays blocked until its emission has been processed.
+2. The emission's consequences are processed in **delta cycles**:
+   * Deliver every pending event (in `seq` order) and every data-driven readiness check.
+     Snapshot inputs.
+   * Run all activations created in this cycle. Different nodes may run concurrently;
+     activations of the same node run one after another in `seq` order.
+   * Commit every result in canonical order: by node order in the workflow file, then
+     activation order. New `seq` numbers are assigned here, which makes them reproducible.
+   * Repeat until a cycle creates nothing. Then the emission is quiescent.
+3. Within a delta cycle no node can observe another node's partial state, because commits
+   happen only at the cycle's end. Example: nodes A and B both triggered by tick *t* each read
+   the other's tick *t-1* output. For B to see A's tick *t* output, wire `A.@done -> B.@exec`.
+4. **Simultaneous events** (equal `time`) are ordered by source order, then seq. A data-driven
+   node whose inputs update several times in one cycle activates once (coalesced).
+5. **Clock-domain crossings** are the same in both modes: latest published values plus
+   metadata.
+
+Running a deterministic workflow twice gives the same `seq` order, values and event trace.
+
+### Realtime
+
+Emissions are processed as they arrive. Activations commit when they complete. Ordering
+guarantees: the data-before-event rule; per-node FIFO for `queue`; one atomic commit per
+activation (the event loop is single-threaded). **Late results** keep the tick metadata of their
+cause, and nothing is discarded automatically. An extension can drop stale data by checking
+`ctx.meta`.
+
+## 7. Run end
+
+A run ends when:
+
+* it is quiescent (no pending events, no running or queued activations) and every source has
+  returned (`until="quiescent"`, the default), or
+* it is cancelled, or
+* `max_activations` is exceeded (reported as cancelled, with the reason), or
+* `fail_fast` triggers. It stops the run at once, without waiting for the delta cycle to end.
+
+An ordinary graph without clocks behaves like a classic finite dataflow run: each source runs
+once, values flow downstream, and the run ends. A workflow with an infinite realtime clock runs
+until cancelled. That is continuous execution.
+
+When the run ends, nodes that never activated because an upstream node failed are reported as
+`cancelled` with the reason.
+
+## 8. Object lifetimes
+
+An output slot holds its latest value until the next publication replaces it, or until the run
+ends. A queued activation holds its snapshot until it finishes. Memory is therefore bounded by
+one value per output port, plus the in-flight snapshots, plus the queues (which are bounded).
+In pure dataflow pipelines, the engine also releases a slot early once every consumer is
+data-driven and has consumed it. A consumer with `@exec` connected may read at any time, which
+keeps the slot alive.
+
+## 9. Cycles
+
+* A data cycle needs a `state_boundary` node: a node whose data inputs never cause an activation
+  in the same instant. The demo Delay is one: it has `auto = "never"`, and each `@exec` publishes
+  the value it latched, which is the loop's previous result (see `workflows/demo-feedback.json`). Without one, validation reports `instantaneous_cycle`
+  as an error.
+* An event cycle (`A.@done -> B.@exec -> A`) can be intentional, for example a gated loop.
+  Validation reports it as the warning `event_cycle`.
+
+## 10. Observability
+
+Per node:
+* state, executions, rate, last and total duration
+* latency (cause time to commit)
+* queue depth and maximum
+* dropped, not_ready, superseded, domain_crossing
+* custom counters (`ctx.count(name)`)
+* latched input metadata
+
+The engine emits `node_state`, `node_stats` (throttled), `node_log`, `node_publish` and
+`run_finished` events.

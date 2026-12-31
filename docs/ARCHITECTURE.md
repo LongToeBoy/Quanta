@@ -54,13 +54,16 @@ frontend (Vue, M3)  ──HTTP/WS──▶  quanta.api (FastAPI, M3/M5)
 class MyNode(Node):
     identifier = "myext.something"       # must start with the extension id
     version = "1.0.0"
-    inputs = {"x": Input("core.float")}
+    inputs = {"x": Input("core.float")}             # data ports
     outputs = {"y": Output("core.float")}
+    event_inputs = {"go": EventInput()}             # optional named event ports
+    event_outputs = {"ready": EventOutput()}
     parameters = {"k": Parameter("float", default=1.0, minimum=0)}
-    stateful = deterministic = cacheable = side_effects = state_boundary = ...
-    def setup(self, ctx): ...             # once per run, before first process (sync or async)
-    def process(self, inputs, ctx): ...  # returns {output_name: value} (sync or async)
-    def emit(self, ctx): ...             # state-boundary nodes only: outputs at tick start
+    auto = None            # all_new | any_new | once | never (None = derived, see TIMING.md)
+    stateful = deterministic = cacheable = side_effects = state_boundary = concurrent_safe = ...
+    def setup(self, ctx): ...             # once per run, before the first activation (sync or async)
+    def process(self, inputs, ctx): ...  # one activation; returns {output: value} or None; ctx.fire(...)
+    async def generate(self, ctx): ...   # sources only: loop calling await ctx.emit(...)
     def reset(self): ...                 # restore initial state
     def cancel(self): ...                # cooperative cancellation request
     def teardown(self, ctx): ...         # always called at run close
@@ -72,53 +75,32 @@ class MyNode(Node):
 * One Python object per node instance per run, so state never leaks between instances.
 * Sync `process` runs in a worker thread by default (`run_in_thread = True`), so blocking code
   does not stall the event loop. Async `process` runs on the loop.
+* Every node also has the control ports `@exec`, `@publish` (in) and `@done`, `@error` (out).
 * Parameters are configuration. Port values are data. A parameter can change during a run only
-  when it declares `runtime_mutable=True`. The `Parameter`/`Input` split leaves room to promote
-  a parameter to a port later.
+  when it declares `runtime_mutable=True`.
 
-## 4. Execution semantics (finite mode)
+## 4. Execution semantics
 
-* **Tick.** One pass over the active subgraph. `engine.run(wf, ticks=N)` executes N ticks on
-  the same node instances, so stateful nodes carry state across ticks.
+The timing model (triggers, clocks, busy policies, metadata, deterministic and realtime modes)
+is specified in [TIMING.md](TIMING.md) and implemented in `backend/quanta/engine/runtime.py`.
+The points below are the parts that are not about timing.
+
 * **Active subgraph.** All nodes by default. With `targets=[...]`, only the targets and their
-  ancestors.
-* **Instantaneous edges.** Every connection except those entering a `state_boundary` node.
-  These edges must form a DAG; validation rejects any other cycle with the offending path.
-* **State boundaries (delay, memory, accumulator).** Each tick runs in two phases: `emit()` at
-  tick start publishes the held state, then `process(inputs)` absorbs the new inputs once the
-  upstream nodes finish. This is what makes feedback loops well defined.
-* **Scheduling.** One asyncio task per node. A node starts when every upstream it depends on
-  has finished, so independent branches run concurrently, capped by `max_concurrency`.
-* **Inputs.** A node receives a dict holding only the ports that have values. A required input
-  that is connected but receives no value fails the node.
-* **States.** `idle, waiting, running, completed, failed, cancelled, disabled`. A failure
-  cancels its downstream nodes (with a reason) while independent branches continue. With
+  ancestors (through data and event connections).
+* **States.** `idle, waiting, running, completed, failed, cancelled, disabled`. A failed
+  activation fires `@error`; nodes that never ran because an upstream node failed or is
+  disabled end as `cancelled`, with the reason. Independent branches continue. With
   `fail_fast=True`, everything stops on the first failure.
-* **Disabled nodes** produce nothing. Downstream nodes that need their outputs get cancelled.
-* **Cancellation.** `run.cancel()` cancels pending tasks and calls `node.cancel()` on running
-  nodes. Python cannot kill a sync node running in a thread, so it must poll
+* **Cancellation.** `run.cancel()` (thread-safe) cancels pending work and calls `node.cancel()`
+  on running nodes. Python cannot kill a sync node running in a thread, so it must poll
   `ctx.cancelled`.
-* **Lifetimes.** Each output value has a reference count equal to its consumer count. It is
-  released as soon as the last consumer has read it, unless it belongs to a target or a sink
-  node. Values pass between nodes as plain Python objects with no copying. By convention,
-  consumers treat published outputs as read-only.
+* **Lifetimes.** Values pass between nodes as plain Python objects with no copying. By
+  convention, consumers treat published outputs as read-only. See TIMING.md section 8.
 * **Side effects.** Nodes declare `side_effects = True`. A run with
-  `allow_side_effects=False` refuses to start when an active node has side effects. This is the
-  generic control that domain extensions build on.
-* **Clock.** `ctx.clock` is a `Clock` (`WallClock`, `SimulatedClock`). The engine advances it
-  once per tick. No domain clock is built in.
-* **Events.** The engine emits plain dicts (`run_started`, `node_state`, `node_progress`,
-  `node_log`, `node_publish`, `tick_finished`, `run_finished`) to listeners. In M5 the
-  WebSocket layer becomes one more listener.
-
-### Continuous mode (designed, not implemented: M6)
-
-The same node contract applies. Each connection becomes a bounded queue with a declared
-overflow policy (`block` for backpressure, `drop_oldest`, `drop_newest`, `error`). A node with
-several streamed inputs declares a synchronization policy (`all_new` for zip semantics,
-`any_new_with_latest`, `timestamp_aligned`), with no default that silently mixes events.
-Sources implement an async generator `stream(ctx)`. The finite engine is the special case
-"queue size 1, sync policy all_new, single tick".
+  `allow_side_effects=False` refuses to start when an active node has side effects.
+* **Events.** The engine emits plain dicts (`run_started`, `node_state`, `node_stats`,
+  `node_progress`, `node_log`, `node_display`, `node_publish`, `run_finished`) to listeners. The
+  WebSocket layer is one more listener.
 
 ## 5. Extensions
 
