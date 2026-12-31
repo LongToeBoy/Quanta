@@ -53,6 +53,88 @@ def cmd_extensions(args) -> int:
     return 0
 
 
+def _print_plan(plan: dict) -> None:
+    print(f"Plan {plan['token']} for {plan['root']}")
+    for e in plan["extensions"]:
+        cur = f" (installed {e['current_version']})" if e["current_version"] else ""
+        print(f"  extension {e['action']:10} {e['id']} {e['version']}{cur}  from {e['source_label']}")
+    for ext_id in plan["enable"]:
+        print(f"  extension enable     {ext_id}")
+    for d in plan["extension_dependencies"]:
+        print(f"  requires  {d['status']:10} {d['id']} {d['spec']}  (by {d['required_by']})")
+    for d in plan["optional"]:
+        print(f"  optional  {d['status']:10} {d['id']} {d['spec']}  (by {d['required_by']})")
+    py = plan["python"]
+    for key in ("satisfied", "missing", "incompatible", "not_applicable"):
+        for r in py[key]:
+            have = f" (installed {r['installed']})" if r["installed"] else ""
+            print(f"  python    {key:10} {r['requirement']}{have}")
+    for c in py["changes"]:
+        print(f"  package   {c['action']:10} {c['name']} {c['from'] or ''} -> {c['to'] or 'removed'}")
+    for s_ in plan["system"]:
+        flag = "optional" if s_["optional"] else "required"
+        print(f"  system    {s_['status']:10} {s_['name']} ({flag} {s_['kind']} '{s_['check']}')")
+        if s_["status"] != "found" and s_["instructions"]:
+            print(f"            install: {s_['instructions']}")
+    for w in plan["warnings"]:
+        print(f"  warning: {w}")
+    for e in plan["errors"]:
+        print(f"  error: {e}")
+    if plan["restart_required"]:
+        print("  restart required: " + "; ".join(plan["restart_reasons"]))
+
+
+def _source_arg(args) -> dict:
+    from quanta.extensions.sources import looks_like_git
+    kind = "git" if args.git or looks_like_git(args.source) else "local"
+    return {"kind": kind, "location": args.source, "ref": args.ref or "", "subdir": args.subdir or "",
+            "editable": bool(args.editable)}
+
+
+def cmd_ext(args) -> int:
+    from quanta.extensions.service import ExtensionServiceError
+    app = _app(args)
+    svc = app.manager
+    try:
+        if args.action in ("plan", "install"):
+            plan = svc.plan(_source_arg(args))
+            if args.json and args.action == "plan":
+                print(json.dumps(plan, indent=2, default=str))
+                return 0 if plan["ok"] else 1
+            _print_plan(plan)
+            if args.action == "plan" or not plan["ok"]:
+                return 0 if plan["ok"] else 1
+            if not args.yes:
+                print("Extensions run unsandboxed with your permissions.", file=sys.stderr)
+                if input("Install packages and enable these extensions? [y/N] ").strip().lower() not in ("y", "yes"):
+                    print("cancelled")
+                    return 1
+            svc.emit = lambda e: print(f"[{e['stage']}] {e['message']}")
+            job = svc.install(plan["token"], approve=True, background=False)
+            return 0 if job.status == "succeeded" else 1
+        if args.action == "enable":
+            print(json.dumps(svc.enable(args.source), indent=2))
+        elif args.action == "disable":
+            print(json.dumps(svc.disable(args.source, cascade=args.cascade), indent=2))
+        elif args.action == "uninstall":
+            print(json.dumps(svc.uninstall(args.source), indent=2))
+        elif args.action == "lock":
+            print(json.dumps(svc.freeze(), indent=2))
+        elif args.action == "packages":
+            info = svc.removable_packages()
+            if not args.remove:
+                print(json.dumps(info, indent=2))
+                return 0
+            if not args.yes and input(f"Remove {', '.join(args.remove)}? [y/N] ").strip().lower() not in ("y", "yes"):
+                print("cancelled")
+                return 1
+            print(json.dumps(svc.remove_packages(args.remove, approve=True), indent=2))
+    except ExtensionServiceError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def cmd_validate(args) -> int:
     app = _app(args)
     wf = load_workflow(args.workflow)
@@ -133,6 +215,18 @@ def main(argv: list[str] | None = None) -> int:
         sp = sub.add_parser(name)
         sp.add_argument("--json", action="store_true")
         sp.set_defaults(fn=fn)
+    sp = sub.add_parser("ext", help="install and manage extensions")
+    sp.add_argument("action", choices=("plan", "install", "enable", "disable", "uninstall", "lock", "packages"))
+    sp.add_argument("source", nargs="?", default="", help="directory or Git URL (plan/install), or extension id")
+    sp.add_argument("--ref", help="Git branch, tag or commit")
+    sp.add_argument("--subdir", help="extension directory inside the source")
+    sp.add_argument("--git", action="store_true", help="treat the source as a Git URL")
+    sp.add_argument("--editable", action="store_true", help="load a local directory in place")
+    sp.add_argument("--cascade", action="store_true", help="disable dependents too")
+    sp.add_argument("--remove", nargs="+", help="packages to remove (packages action)")
+    sp.add_argument("--yes", "-y", action="store_true", help="approve without prompting")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(fn=cmd_ext)
     sp = sub.add_parser("validate")
     sp.add_argument("workflow")
     sp.add_argument("--json", action="store_true")

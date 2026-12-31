@@ -4,7 +4,7 @@ import { api } from '../api'
 import { useWorkflow } from '../stores/workflow'
 import { useRuntime } from '../stores/runtime'
 
-const emit = defineEmits<{ loaded: [] ; issues: [] }>()
+const emit = defineEmits<{ loaded: [] ; issues: []; extensions: [] }>()
 const workflow = useWorkflow()
 const runtime = useRuntime()
 const files = ref<{ name: string; title?: string; error?: string }[]>([])
@@ -104,6 +104,7 @@ function statusText() {
     <span class="status" :class="`st-${runtime.status}`">{{ statusText() }}</span>
 
     <span class="grow" />
+    <button @click="emit('extensions')">Extensions</button>
     <button class="issues" :class="{ bad: errors, warnish: !errors && warnings }" @click="emit('issues')">
       <template v-if="workflow.validating">checking</template>
       <template v-else-if="errors || warnings">{{ errors }} errors, {{ warnings }} warnings</template>

@@ -9,6 +9,7 @@ import QuantaNode from './components/QuantaNode.vue'
 import Palette from './components/Palette.vue'
 import Inspector from './components/Inspector.vue'
 import Toolbar from './components/Toolbar.vue'
+import Extensions from './components/Extensions.vue'
 import { api } from './api'
 import { useCatalog } from './stores/catalog'
 import { useWorkflow } from './stores/workflow'
@@ -22,6 +23,7 @@ const nodeTypes = { quanta: markRaw(QuantaNode) } as any
 const toast = ref<string | null>(null)
 const canvas = ref<HTMLElement | null>(null)
 const showLog = ref(false)
+const showExtensions = ref(false)
 let toastTimer: ReturnType<typeof setTimeout> | undefined
 
 function flash(msg: string) {
@@ -103,7 +105,7 @@ const lastLog = computed(() => runtime.logs[runtime.logs.length - 1])
 
 <template>
   <div class="app">
-    <header><Toolbar @loaded="onLoaded" @issues="workflow.selected = null" /></header>
+    <header><Toolbar @loaded="onLoaded" @issues="workflow.selected = null" @extensions="showExtensions = true" /></header>
     <aside class="side left"><Palette @add="addAt" /></aside>
     <main ref="canvas" class="canvas" @dragover.prevent @drop.prevent="onDrop">
       <VueFlow
@@ -142,6 +144,7 @@ const lastLog = computed(() => runtime.logs[runtime.logs.length - 1])
         </div>
       </div>
     </footer>
+    <Extensions v-if="showExtensions" @close="showExtensions = false" />
   </div>
 </template>
 

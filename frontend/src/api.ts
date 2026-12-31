@@ -8,7 +8,9 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
   })
   const data = await r.json().catch(() => ({}))
   if (!r.ok) {
-    const err = new Error(typeof data.detail === 'string' ? data.detail : `${r.status} ${r.statusText}`) as Error & { data?: any }
+    const msg = typeof data.detail === 'string' ? data.detail
+      : typeof data.detail?.message === 'string' ? data.detail.message : `${r.status} ${r.statusText}`
+    const err = new Error(msg) as Error & { data?: any }
     err.data = data
     throw err
   }
@@ -18,7 +20,18 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
 export const api = {
   nodes: () => req<NodeDef[]>('GET', '/api/nodes'),
   types: () => req<{ types: TypeInfo[]; compatibility: unknown[] }>('GET', '/api/types'),
-  extensions: () => req<any[]>('GET', '/api/extensions'),
+  extensions: () => req<any>('GET', '/api/extensions'),
+  planExtension: (src: { kind?: string; location: string; ref?: string; subdir?: string; editable?: boolean }) =>
+    req<any>('POST', '/api/extensions/plan', src),
+  discardPlan: (token: string) => req<any>('DELETE', `/api/extensions/plan/${token}`),
+  installExtension: (token: string) => req<any>('POST', '/api/extensions/install', { token, approve: true }),
+  job: (id: string) => req<any>('GET', `/api/extensions/jobs/${id}`),
+  extensionAction: (id: string, action: string, cascade = false) =>
+    req<any>('POST', `/api/extensions/${encodeURIComponent(id)}/${action}${cascade ? '?cascade=true' : ''}`),
+  retryExtensions: () => req<any>('POST', '/api/extensions/retry'),
+  lock: () => req<any>('GET', '/api/extensions/lock'),
+  removablePackages: () => req<any>('GET', '/api/packages/removable'),
+  removePackages: (names: string[]) => req<any>('POST', '/api/packages/remove', { names, approve: true }),
   workflows: () => req<{ name: string; id?: string; title?: string; error?: string }[]>('GET', '/api/workflows'),
   workflow: (name: string) => req<{ workflow: WorkflowDoc; validation: Report }>('GET', `/api/workflows/${encodeURIComponent(name)}`),
   save: (name: string, wf: WorkflowDoc) => req<{ saved: string; validation: Report }>('PUT', `/api/workflows/${encodeURIComponent(name)}`, wf),

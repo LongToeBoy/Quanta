@@ -105,31 +105,120 @@ The points below are the parts that are not about timing.
 ## 5. Extensions
 
 ```
-extensions/<dir>/quanta.toml     manifest ([extension] table)
-extensions/<dir>/__init__.py     entry module (default entry: "__init__:register")
+<dir>/quanta.toml     manifest ([extension] table); plain TOML, read without running code
+<dir>/__init__.py     entry module (default entry: "__init__:register")
 ```
 
-* The manifest fields are: id, name, version, author, description, license, repository,
-  `quanta` (compatible core versions, PEP 440 specifier), entry, `python_dependencies`
-  (PEP 508), `requires` (other extensions: id -> version specifier), capabilities, resources.
-* Loading:
-  1. Discover the manifests.
-  2. Skip disabled extensions.
-  3. Check core compatibility.
-  4. Order by `requires` (topological).
-  5. Check that the Python dependencies are already installed.
-  6. Import the extension under a private module name.
-  7. Call `register(api)`.
-* Registrations go into a staging area and are committed only when `register` returns
-  without error. A broken extension leaves no partial state and never stops startup; its
-  record holds the error and traceback for display.
-* Namespacing: node and type ids must start with `<extension id>.`. The `core.` prefix is
-  reserved.
-* Trust: an extension is arbitrary Python running on the host. It is **not sandboxed**.
-  Installation (M4) needs explicit user approval.
-* Dependency strategy (M4): one shared Python environment. Installation runs a dry-run
-  resolve first and refuses changes that would downgrade or replace packages other
-  extensions pin. The limitations are documented rather than hidden.
+### 5.1 Manifest
+
+* Identity and metadata: id, name, version, author, description, license, repository,
+  capabilities, resources, entry.
+* Compatibility: `quanta` (core versions) and `python` (interpreter versions), both PEP 440
+  specifiers.
+* `python_dependencies`: PEP 508 requirement strings. Environment markers are honored; a
+  requirement whose marker is false on this machine is reported as not applicable.
+* `requires` / `optional_requires`: other extensions, id -> version specifier. Optional ones
+  only affect load order and are listed in the plan; they are never installed automatically.
+* `[extension.sources]`: where to fetch a required extension that is not installed. A value is
+  a Git URL, a path relative to the declaring extension, or a table `{git, ref, path, subdir}`.
+* `[[extension.system_dependencies]]`: `name`, `kind` (`executable` on PATH, `library` found by
+  the OS loader, `env` variable set, `file` exists), `check` (defaults to name), `optional`,
+  `description`, `url`, and `install` (instructions per `windows`/`linux`/`macos`/`default`).
+  QUANTA only checks these, without executing anything, and never installs them.
+
+### 5.2 Locations and loading
+
+Extensions come from three locations. When an id appears in several, the highest one wins and
+the others are reported as `shadowed`. Two copies at the same level fail as duplicates.
+
+| Location | Where | Precedence |
+|---|---|---|
+| linked | editable installs, loaded in place; recorded in the lock file | 3 |
+| managed | copies made by the extension manager in `<data_dir>/extensions/<id>` | 2 |
+| bundled | the configured search paths (`./extensions` by default) | 1 |
+
+Loading:
+1. Discover the manifests.
+2. Select one copy per id.
+3. Order by `requires` and `optional_requires`, marking cycles `failed` with the cycle path.
+4. Skip disabled extensions.
+5. Check QUANTA and Python compatibility, required extensions, Python packages and required
+   system prerequisites. Any failure leaves the extension unimported.
+6. Import the extension under a private module name and call `register(api)`.
+
+Registrations go into a staging area and are committed only when `register` returns without
+error, so a broken extension leaves no partial state and never stops startup. Its record holds
+the error and traceback for display. Node and type ids must start with `<extension id>.`; the
+`core.` prefix is reserved.
+
+### 5.3 Installation (`quanta.extensions.service`)
+
+Trust: an extension is arbitrary Python running in the QUANTA process. It is **not sandboxed**.
+Nothing from a new source is imported, and no package is installed, until the user approves.
+
+1. **Plan** (`POST /api/extensions/plan`, `quanta ext plan`). The source (a local directory or
+   a Git repository with optional ref and subdirectory) is copied or cloned into
+   `<data_dir>/staging/<token>`. Git runs with hooks disabled and no terminal prompts.
+   Manifests are read, and required extensions are resolved recursively:
+   * an installed, compatible extension is reused (and enabled if it was disabled);
+   * otherwise its `sources` entry is fetched and checked;
+   * otherwise the dependency is reported missing.
+
+   The plan also covers:
+   * cycles;
+   * extensions that stay installed and would break;
+   * core and Python compatibility;
+   * Python requirements classified as satisfied, missing, incompatible or not applicable;
+   * system prerequisites with platform instructions;
+   * whether a restart is needed.
+2. **Conflict check**. For missing or incompatible packages the installer dry-runs
+   `uv pip install` into QUANTA's own interpreter. The requirements of the QUANTA core and of
+   every loaded extension are passed as constraints. A failed resolution, or a downgrade or
+   removal of a package that a loaded extension uses (found through the reverse dependency
+   closure), blocks the plan.
+3. **Install** (`POST /api/extensions/install` with `approve: true`). The installer runs as a
+   background job that reports each stage to the UI as WebSocket `extension_job` events and to
+   `GET /api/extensions/jobs/<id>`:
+   1. Re-check the plan. Fail if the environment changed.
+   2. Install the Python packages with uv.
+   3. Copy the extensions into place atomically, keeping a backup of any copy being replaced.
+   4. Write the lock file.
+   5. Verify the dependencies.
+   6. Load the new extensions on the event-loop thread.
+
+   On failure, the copied files and the lock file are rolled back. Package changes cannot be
+   rolled back, so the error lists the packages that were changed.
+4. **Restart**. If the plan replaces an extension or a package that is already imported, the
+   files are installed but not loaded, and the UI asks for a backend restart. Python cannot
+   safely unload modules.
+
+### 5.4 Lock file, enable/disable, package removal
+
+* `<data_dir>/extensions.lock.json` records, for each installed extension:
+  * version and source (with the resolved Git commit);
+  * location, path and install time;
+  * required extensions;
+  * declared Python requirements and their resolved `name: version` closure.
+
+  It also records the packages QUANTA installed and for whom, and the disabled set, which is
+  applied at startup. `GET /api/extensions/lock` (`quanta ext lock`) adds the bundled
+  extensions and the exact versions of every required distribution.
+* Disabling unregisters the extension's nodes, types and preview handlers. If enabled
+  extensions depend on it, it is refused unless the dependents are disabled too (cascade).
+  Packages are never touched.
+* Uninstalling removes a managed copy or a link and its lock entry. Bundled extensions can only
+  be disabled. An extension that other installed extensions require cannot be uninstalled.
+  Packages are kept.
+* Package removal is a separate, approved operation. Only packages QUANTA installed for
+  extensions are candidates. A package that the core or any installed extension (enabled or
+  not) still needs, directly or transitively, is refused.
+
+### 5.5 Environment strategy
+
+There is one shared Python environment, so nodes exchange native objects (arrays, tensors)
+without serialization. The cost is that all extensions must agree on versions; the
+constraint-based resolve makes that explicit at install time instead of breaking at run time.
+Per-extension environments would need out-of-process nodes and remain a possible later option.
 
 ## 6. Workflow format (`quanta.workflow`, schema_version 1)
 

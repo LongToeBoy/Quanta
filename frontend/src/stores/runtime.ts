@@ -79,8 +79,16 @@ export const useRuntime = defineStore('runtime', () => {
     }
   }
 
+  const extensionListeners = new Set<(e: any) => void>()
+  /** Subscribe to extension manager events (installation progress); returns the unsubscribe. */
+  function onExtensionEvent(fn: (e: any) => void) {
+    extensionListeners.add(fn)
+    return () => extensionListeners.delete(fn)
+  }
+
   function onEvent(e: any) {
     if (!e || e.type === 'hello') return
+    if (e.type === 'extension_job') { extensionListeners.forEach((fn) => fn(e)); return }
     if (status.value === 'starting') { buffered.push(e); return }
     if (runId.value && e.run_id === runId.value) apply(e)
   }
@@ -127,7 +135,7 @@ export const useRuntime = defineStore('runtime', () => {
     try { await api.setParameter(runId.value, node, name, value) } catch (e: any) { log('error', e.message, node) }
   }
 
-  return {
+  return { onExtensionEvent,
     connected, runId, status, mode, reason, activations, duration, states, stats, displays, progress, published, logs,
     start, run, cancel, sendEvent, setParameter, active, log, reset,
   }

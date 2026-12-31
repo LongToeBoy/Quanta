@@ -6,6 +6,8 @@ from pathlib import Path
 
 from quanta.engine import Engine, Run, RunResult
 from quanta.extensions.loader import ExtensionManager, ExtensionRecord
+from quanta.extensions.lockfile import LOCK_NAME, linked_paths, read_lock
+from quanta.extensions.packages import PackageBackend, UvBackend
 from quanta.graph.io import update_requirements
 from quanta.graph.model import Workflow
 from quanta.graph.validate import ValidationReport, validate_workflow
@@ -24,16 +26,30 @@ def default_extension_paths() -> list[Path]:
 
 class Quanta:
     def __init__(self, extension_paths: list[Path] | None = None, disabled: set[str] | None = None,
-                 data_dir: Path | None = None) -> None:
+                 data_dir: Path | None = None, package_backend: PackageBackend | None = None) -> None:
         self.data_dir = Path(data_dir) if data_dir else Path.cwd() / ".quanta"
         self.types = TypeRegistry()
         register_builtin_types(self.types)
         self.nodes = NodeRegistry(self.types)
+        lock = read_lock(self.data_dir / LOCK_NAME)  # extensions installed by the extension manager
         self.extensions = ExtensionManager(self.nodes, self.types,
                                            extension_paths if extension_paths is not None else default_extension_paths(),
-                                           disabled)
+                                           set(disabled or ()) | set(lock["disabled"]),
+                                           managed_dir=self.data_dir / "extensions", linked=linked_paths(lock))
         self.secrets = SecretStore(self.data_dir / "secrets.json")
         self.engine = Engine(self.nodes, self.types, self.secrets)
+        self._package_backend = package_backend
+        if package_backend is not None:  # verify dependencies against the environment it manages
+            self.extensions.package_versions = package_backend.installed
+        self._service = None
+
+    @property
+    def manager(self):
+        """The extension installation and management service (created on first use)."""
+        if self._service is None:
+            from quanta.extensions.service import ExtensionService
+            self._service = ExtensionService(self, self._package_backend or UvBackend(), self.data_dir)
+        return self._service
 
     def load_extensions(self) -> list[ExtensionRecord]:
         return self.extensions.load_all()

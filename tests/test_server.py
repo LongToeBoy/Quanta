@@ -30,7 +30,7 @@ def test_catalog(client):
     assert clock["flags"]["source"] and clock["event_outputs"][0]["name"] == "tick"
     assert {p["name"] for p in clock["control_inputs"]} == {"@exec", "@publish"}
     assert "core.float" in {t["id"] for t in client.get("/api/types").json()["types"]}
-    assert {e["id"] for e in client.get("/api/extensions").json()} >= {"quanta.demo", "quanta.timing"}
+    assert {e["id"] for e in client.get("/api/extensions").json()["extensions"]} >= {"quanta.demo", "quanta.timing"}
 
 
 def test_workflow_crud_and_validation(client):

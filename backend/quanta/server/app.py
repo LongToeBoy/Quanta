@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import re
+import threading
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,8 @@ from pydantic import BaseModel, Field
 from quanta import __version__
 from quanta.app import Quanta
 from quanta.engine import Run, RunFinished, WorkflowInvalid
+from quanta.extensions.service import ApprovalRequired, ExtensionServiceError
+from quanta.extensions.sources import looks_like_git
 from quanta.graph.io import WorkflowFormatError, load_workflow, save_workflow, workflow_from_dict
 from quanta.graph.validate import check_connection
 
@@ -76,6 +79,24 @@ class _Hub:
                 except asyncio.QueueEmpty:
                     pass
             q.put_nowait(msg)
+
+
+class SourceRequest(BaseModel):
+    kind: str = ""
+    location: str
+    ref: str = ""
+    subdir: str = ""
+    editable: bool = False
+
+
+class InstallRequest(BaseModel):
+    token: str
+    approve: bool = False
+
+
+class PackagesRequest(BaseModel):
+    names: list[str]
+    approve: bool = False
 
 
 class _RunRecord:
@@ -137,9 +158,110 @@ def create_app(quanta: Quanta, workflows_dir: Path, static_dir: Path | None = No
     def types():
         return quanta.types.describe_all()
 
+    # ----- extension management -----
+    svc = quanta.manager
+    loop_state: dict = {}
+
+    def bind_loop() -> None:
+        """Route installer-thread events and registry changes through the event loop thread."""
+        if loop_state:
+            return
+        loop, ident = asyncio.get_running_loop(), threading.get_ident()
+        loop_state.update(loop=loop, ident=ident)
+
+        def emit(event: dict) -> None:
+            if threading.get_ident() == ident:
+                hub.publish(event)
+            else:
+                loop.call_soon_threadsafe(hub.publish, event)
+
+        async def _call(fn):
+            return fn()
+
+        def call_in_main(fn):
+            if threading.get_ident() == ident:
+                return fn()
+            return asyncio.run_coroutine_threadsafe(_call(fn), loop).result()
+
+        svc.emit, svc.call_in_main = emit, call_in_main
+
+    def svc_error(exc: ExtensionServiceError) -> HTTPException:
+        code = 403 if isinstance(exc, ApprovalRequired) else 409 if exc.detail else 400
+        return HTTPException(code, {"message": str(exc), "detail": exc.detail})
+
     @app.get("/api/extensions")
-    def extensions():
-        return [r.to_dict() for r in quanta.extensions.records.values()]
+    async def extensions():
+        bind_loop()
+        return await asyncio.to_thread(svc.inventory)
+
+    @app.post("/api/extensions/plan")
+    async def plan_extension(body: SourceRequest):
+        bind_loop()
+        src = body.model_dump()
+        if not src["kind"]:
+            src["kind"] = "git" if looks_like_git(body.location) else "local"
+        try:
+            return await asyncio.to_thread(svc.plan, src)
+        except ExtensionServiceError as exc:
+            raise svc_error(exc) from None
+
+    @app.delete("/api/extensions/plan/{token}")
+    async def discard_plan(token: str):
+        svc.discard_plan(token)
+        return {"ok": True}
+
+    @app.post("/api/extensions/install")
+    async def install_extension(body: InstallRequest):
+        bind_loop()
+        try:
+            job = svc.install(body.token, approve=body.approve)
+        except ExtensionServiceError as exc:
+            raise svc_error(exc) from None
+        return job.to_dict()
+
+    @app.get("/api/extensions/jobs/{job_id}")
+    async def get_job(job_id: str):
+        try:
+            return svc.get_job(job_id).to_dict()
+        except ExtensionServiceError as exc:
+            raise HTTPException(404, str(exc)) from None
+
+    @app.get("/api/extensions/lock")
+    async def extension_lock():
+        return await asyncio.to_thread(svc.freeze)
+
+    @app.post("/api/extensions/retry")
+    async def retry_extensions():
+        bind_loop()
+        try:
+            return {"loaded": svc.retry()}
+        except ExtensionServiceError as exc:
+            raise svc_error(exc) from None
+
+    @app.post("/api/extensions/{ext_id}/{action}")
+    async def extension_action(ext_id: str, action: str, cascade: bool = False):
+        bind_loop()
+        try:
+            if action == "enable":
+                return svc.enable(ext_id)
+            if action == "disable":
+                return svc.disable(ext_id, cascade=cascade)
+            if action == "uninstall":
+                return svc.uninstall(ext_id)
+        except ExtensionServiceError as exc:
+            raise svc_error(exc) from None
+        raise HTTPException(404, f"unknown action '{action}'")
+
+    @app.get("/api/packages/removable")
+    async def removable_packages():
+        return await asyncio.to_thread(svc.removable_packages)
+
+    @app.post("/api/packages/remove")
+    async def remove_packages(body: PackagesRequest):
+        try:
+            return await asyncio.to_thread(svc.remove_packages, body.names, body.approve)
+        except ExtensionServiceError as exc:
+            raise svc_error(exc) from None
 
     @app.get("/api/workflows")
     def list_workflows():
