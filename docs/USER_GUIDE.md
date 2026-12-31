@@ -35,6 +35,74 @@ Open these files from **Open workflow**:
 | `demo-completion-chain.json` | A publication sends `@done` to a downstream `@exec`. Compare the separate data and event wires. |
 | `demo-barrier-sync.json` | Two virtual clocks feed a Barrier, which waits for a tick from each before triggering the sum. |
 | `demo-feedback.json` | A Delay holds the previous result across four virtual ticks. Display logs `1.5`, `3.0`, `4.5`, then `6.0`. |
+| `example-http-price-feed.json` | A **Price Feed** subgraph: a String builds a URL, a realtime clock triggers an HTTP request, Python Code extracts `price`, and Display shows it. Point the URL at a server that returns JSON with a `price` field; otherwise each request is counted as a failure. The code must be trusted before it runs. |
+
+## Python Code node
+
+**Python Code** (Programming category) runs your own function on every activation. Its code
+must define `process`; `setup` and `teardown` are optional:
+
+```python
+def setup(state, ctx):            # once per run, before the first activation
+    state["n"] = 0
+
+def process(ctx, state, *, price, scale=None):   # may be async def
+    state["n"] += 1
+    return {"result": price * (scale or 1)}
+
+def teardown(state, ctx):         # once per run, after the last activation
+    pass
+```
+
+- Inputs arrive as keyword arguments named after the input ports. Missing optional inputs are
+  `None`. Names that are Python keywords, `ctx` or `state` get a trailing `_`.
+- Return a dict keyed by output port, or `None`. Values are checked against the output types.
+- `state` is a dict for this node instance. It persists across activations and starts empty
+  in every run. Fire event outputs with `ctx.fire("name", payload)`.
+- Add, remove, rename or retype ports in the inspector while the workflow is stopped. A rename
+  keeps its connections. Removing or retyping a connected port lists the affected connections;
+  choose **Apply and disconnect** to proceed. **Generate template** writes starter code that
+  matches the current ports.
+- Errors in your code appear in the node log with a traceback pointing at your code's lines.
+
+**The code is not sandboxed.** It can read and write files, use the network and do anything
+your account can do. When you run a workflow that contains code you have not trusted, the
+editor lists the code and asks you to trust it. Trust covers the exact node type, parameters
+and ports; any edit requires trusting it again. Trust is stored in `.quanta/trust.json`.
+Headless, `quanta run` refuses untrusted code with exit code 3; review the file and add
+`--trust` to run it.
+
+## Groups
+
+Select nodes, right-click and choose **Group**. A group is a colored frame stored in
+`ui.groups`. Drag its header to move it with its members, drag the corner to resize, and use
+the inspector to rename it, change its color or ungroup. Groups have no effect on execution.
+
+## Subgraphs
+
+Select nodes, right-click and choose **Convert to Subgraph**. The selection becomes one node;
+connections that crossed the selection become its ports. Double-click the node (or use
+**Open subgraph**) to edit its contents. The breadcrumbs above the canvas show where you are;
+click one to go back. Inside, **Group Input** and **Group Output** stand for the node's ports.
+
+With a subgraph open and nothing selected, the inspector edits its name, description,
+category, version, ports and exposed parameters. An exposed parameter is an inner node's
+parameter shown on the subgraph node, so each instance can set its own value. Right-click a
+subgraph node and choose **Expand subgraph** to put its contents back inline. Subgraphs can be
+nested. A subgraph node shows the combined state, executions and failures of its contents.
+
+Subgraphs are flattened before a run, so they change neither results nor timing. Data and
+declared event ports can cross the boundary; engine control ports (`@exec`, `@done`,
+`@publish`) cannot.
+
+## Composites
+
+Right-click a subgraph node and choose **Save as composite**, then give an id and a version.
+Composites are stored in `.quanta/composites/<id>@<version>.json` and listed in the
+**Composites** section of the palette. Dragging one in copies its definition into the
+workflow under `id@version`, so the workflow stays self-contained and does not change when you
+save a newer version. Delete a composite with the x in the palette. A composite that contains
+itself is rejected.
 
 ## Install or manage extensions
 

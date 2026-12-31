@@ -239,3 +239,20 @@ Per node:
 
 The engine emits `node_state`, `node_stats` (throttled), `node_log`, `node_publish` and
 `run_finished` events.
+
+## 11. Subgraphs
+
+Subgraphs are an editing structure. They are flattened into ordinary nodes before
+compilation, so everything in this document applies to the flat graph:
+
+* A subgraph boundary adds no barrier, latency, queue, implicit `@exec`/`@done` or delta
+  cycle. A flat workflow and the same workflow wrapped in a subgraph produce the same results
+  in the same order (tested in `tests/test_subgraph.py`).
+* Engine control ports cannot cross the boundary. Connect `@exec` and `@done` to inner nodes
+  inside the definition, or expose a declared event port.
+* Every instance has its own node objects and state, also when several instances share one
+  definition.
+* A cycle through a subgraph is the same cycle in the flat graph and needs the same state
+  boundary.
+* Observability uses flat ids (`<instance>/<inner>`). The editor aggregates them on the
+  collapsed node: combined state, total executions and failures.

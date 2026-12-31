@@ -246,14 +246,51 @@ Per-extension environments would need out-of-process nodes and remain a possible
 * Secrets never go in the file. A `secret` parameter stores a reference name, and the node
   resolves it through `ctx.secret(name)` (environment variable `QUANTA_SECRET_<NAME>` or the
   local secrets file).
-* `subgraphs` is reserved. A future composite node is an ordinary node whose definition is a
-  workflow with exposed ports, so containing workflows stay unaware of the difference.
+* A node of a class with `dynamic_interface` may carry `interface`: its port records
+  (`id, name, kind, direction, type, optional, constraints, description, display_name`).
+* `ui.groups` holds visual groups `{id, name, color, nodes, x, y, width, height}`. They do not
+  affect validation or execution.
+* `subgraphs` maps a definition id to `{id, name, description, category, version, interface,
+  parameters, nodes, connections, requirements, ui, source}`. `interface` holds the boundary
+  ports; `parameters` lists exposed inner parameters; `source` records the composite it was
+  copied from. An instance is a node of type `core.subgraph` with a `subgraph` field naming the
+  definition. Inside a definition, `core.group_input` and `core.group_output` stand for the
+  boundary. An empty `subgraphs` is dropped on save. Schema version stays at 1: older files
+  load unchanged.
+
+### 6.1 Flattening
+
+Before validation and compilation, `quanta.graph.subgraph.flatten` inlines every instance
+recursively. Inner node ids become `<instance>/<inner>` (nested: `a/b/c`); Group Input and
+Output are virtual and replaced by direct connections; exposed parameter values are copied to
+the inner nodes. The engine never sees a subgraph, so no barrier, latency or implicit event is
+added. Issues found in the flat graph are mapped back with a `path` so the editor can show
+them on the collapsed node. Each instance gets its own node objects and state. A definition
+that contains itself, directly or indirectly, is reported as `recursive_subgraph`.
+
+### 6.2 Composites and trust
+
+`CompositeStore` keeps reusable definitions as `quanta.composite` files in
+`.quanta/composites/<id>@<version>.json`, with the definitions they depend on. Instantiating
+copies them into the workflow's `subgraphs` (keys `id@version`), so a workflow never depends on
+the store. Saving a definition that would contain itself is rejected.
+
+`quanta.runtime.trust` fingerprints each node of an `executes_code` class (SHA-256 of type,
+parameters and interface) and keeps approved fingerprints in `.quanta/trust.json`. The run
+endpoint and `quanta run` refuse untrusted code unless the user approves it.
 
 ## 7. Frontend/backend communication
 
 * REST: `GET /api/nodes`, `GET /api/types`, `GET /api/extensions`,
   `POST /api/validate`, `POST /api/check-connection`, CRUD on `/api/workflows`,
   `POST /api/runs`, `POST /api/runs/{id}/cancel`.
+* Dynamic interfaces: `POST /api/interface` (with `on_conflict` `reject|disconnect` and
+  optional `container`), `GET /api/nodes/{type}/template`.
+* Trust: `POST /api/trust/check`, `POST /api/trust`. `POST /api/runs` answers 403 with
+  `{detail, untrusted}` when code is untrusted.
+* Subgraphs: `POST /api/subgraphs/convert`, `/expand`, `/interface`.
+* Composites: `GET/POST /api/composites`, `DELETE /api/composites/{id}/{version}`,
+  `POST /api/composites/{id}/instantiate`.
 * WebSocket `/api/ws`: engine events, bounded previews, logs.
 * The frontend builds ordinary node UIs from `GET /api/nodes`. Custom visualizations
   are not supported in this release.
@@ -276,8 +313,11 @@ Per-extension environments would need out-of-process nodes and remain a possible
 
 ## 9. Deferred or limited
 
-* Result caching (`cacheable` is reserved), subgraph editing, custom frontend components and a
-  remote extension catalog are not implemented.
+* Result caching (`cacheable` is reserved), custom frontend components and a remote extension
+  catalog are not implemented.
+* The Python Code node is not sandboxed; trust is consent only.
+* Composites are copied into workflows and are not updated automatically. There is no undo in
+  the editor.
 * Sync nodes running in threads cannot be forcibly interrupted.
 * Read-only outputs are a convention, not enforced.
 * The secrets file is plaintext on local disk.

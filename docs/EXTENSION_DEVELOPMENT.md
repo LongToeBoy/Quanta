@@ -27,6 +27,7 @@ Related documents: [ARCHITECTURE.md](ARCHITECTURE.md) (system design),
 12. [Testing an extension](#12-testing-an-extension)
 13. [Distribution](#13-distribution)
 14. [SDK surface and stability](#14-sdk-surface-and-stability)
+15. [Dynamic interfaces, code-executing and structural nodes](#15-dynamic-interfaces-code-executing-and-structural-nodes)
 
 ## 1. What an extension is
 
@@ -1346,3 +1347,68 @@ Everything else (`quanta.engine`, `quanta.registry`, `quanta.extensions.*`, `qua
 `staged_*` attributes of `ExtensionAPI`, private context attributes) is internal and may
 change. The SDK itself may still change before a stable release; changes are listed in the
 changelog.
+
+## 15. Dynamic interfaces, code-executing and structural nodes
+
+### 15.1 Per-instance ports
+
+A node class can let each instance define its own ports. Set `dynamic_interface` to the
+categories an instance may redefine:
+
+```python
+class Formula(Node):
+    identifier = "acme.formula"
+    dynamic_interface = {"inputs": True, "outputs": True}  # also "event_inputs", "event_outputs"
+    inputs = {"x": Input("core.float")}    # the default interface
+    outputs = {"y": Output("core.float")}
+```
+
+For each dynamic category the class-declared ports are only the default. An instance stores
+its ports in the workflow as `interface`, a list of `PortSpec` records:
+
+* `id`: stable id (letters, digits, `_`, `-`; at most 64 characters). A rename keeps the id.
+* `name`: port name used by connections and by the inputs and outputs dicts. Must be an
+  identifier.
+* `kind`: `data` or `event`.
+* `direction`: `in` or `out`.
+* `type`: registered type id (data ports only; default `core.any`).
+* `optional`: data inputs only.
+* `constraints`, `description`, `display_name`: as for `Input` and `Output`.
+
+An instance holds at most 64 ports, and one name cannot be both a data and an event port on
+the same side. Instances without `interface` use the default ports, so existing workflows
+keep loading unchanged.
+
+The engine calls `Node.specialize(ports)` to get a cached subclass whose dynamic categories
+hold the instance ports; `process` sees the usual `inputs` dict and returns outputs by name.
+`default_interface(cls)` returns the default ports as records. Override the class method
+`template(ports)` to return parameter values that match an interface, for example starter
+code; `has_template()` reports whether a class overrides it, and the editor then shows a
+**Generate template** button.
+
+Interfaces are edited only while no run is active, through `POST /api/interface` with the
+workflow, the node id, the new port list, `on_conflict` and, for a node inside a subgraph
+definition, `container` (the definition id). Renames keep their connections because they
+keep the port id. Removals and type changes that break connections are conflicts: with
+`on_conflict: "reject"` (default) they are returned and nothing changes; with
+`"disconnect"` the affected connections are removed. The server and headless code share one
+implementation, so the rules are the same without the editor.
+
+### 15.2 Nodes that run user code
+
+Set `executes_code = True` on a node class whose parameters contain code it will execute.
+Before a run starts, every such instance must be trusted: the fingerprint is a SHA-256 of
+the node type, its parameters and its interface, stored in `.quanta/trust.json`. Any edit
+requires trusting the code again. The editor shows a dialog; `quanta run --trust` trusts
+from the CLI; an untrusted workflow makes `POST /api/runs` answer 403 and `quanta run` exit
+with code 3. Trust is consent, not isolation: the code runs in the QUANTA process with your
+permissions.
+
+Use `Parameter(..., control="code", language="python")` for a code parameter; the editor
+shows a code editor for it.
+
+### 15.3 Structural nodes
+
+`structural = True` marks subgraph structure (`core.subgraph`, `core.group_input`,
+`core.group_output`). These are defined by the core, flattened away before compilation and
+never executed. Extensions must not set it.
