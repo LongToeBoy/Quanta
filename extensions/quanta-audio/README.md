@@ -35,7 +35,10 @@ The PortAudio callback runs on the driver's thread and never blocks or touches t
 * **Output**: blocks go into a playback buffer of `buffer_seconds`. The callback takes frames
   with a non-blocking lock attempt; when the buffer is empty or busy it plays silence
   (`silent_frames`). When the buffer is full, `when_full` waits up to `timeout`
-  (backpressure), or drops the newest or oldest frames (`dropped_frames`).
+  (backpressure), or drops the newest or oldest frames (`dropped_frames`). With `drop_newest`
+  a single write larger than the whole buffer is dropped entirely. At the end of a run that
+  was not cancelled, `drain` waits for the buffer to empty and then stops the stream, which
+  lets the driver play out the audio it already holds; a cancelled run aborts at once.
 
 Samples are NumPy arrays of shape (frames, channels), read-only. Float samples are in [-1, 1).
 

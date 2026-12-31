@@ -92,6 +92,35 @@ def test_queue_overflow_is_counted(app, policy):
     assert res.output("slow", "seen") == 6
 
 
+def test_two_captures_on_one_camera_each_get_every_frame(app):
+    from quanta.sdk import Input, Node
+
+    seen: dict = {}
+
+    class IndexSink(Node):
+        identifier = "tests.frame_index_sink"
+        display_name = "Frame index sink"
+        category = "Test"
+        run_in_thread = False
+        inputs = {"frame": Input("quanta.video.frame")}
+
+        def process(self, inputs, ctx):
+            seen.setdefault(ctx.node_id, []).append(inputs["frame"].index)
+            return {}
+
+    app.nodes.register(IndexSink, owner="tests")
+    w = wf([("cam", V + "camera_open", {"device": "sim://counter?fps=200&width=16&height=8", "queue_frames": 32}),
+            ("a", V + "capture", {"max_frames": 12}), ("b", V + "capture", {"max_frames": 12}),
+            ("sa", "tests.frame_index_sink", {}), ("sb", "tests.frame_index_sink", {})],
+           [("cam.camera", "a.camera"), ("cam.camera", "b.camera"), ("a.frame", "sa.frame"), ("b.frame", "sb.frame")])
+    res = app.run_sync(w, retain_all=True)
+    assert res.status == "completed", res
+    for sink in ("sa", "sb"):
+        idx = seen[sink]
+        assert len(idx) == 12 and idx == list(range(idx[0], idx[0] + 12)), (sink, idx)  # no frame shared away
+    assert res.output("cam", "camera").info()["consumers"] == 0  # both readers detached
+
+
 def test_read_failures_and_every(app):
     w = wf([("cap", V + "capture", {"device": "sim://counter?fps=200&fail_every=4&width=8&height=8",
                                     "max_frames": 4, "every": 2})], [])

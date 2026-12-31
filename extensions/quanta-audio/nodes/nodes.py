@@ -96,7 +96,8 @@ class MicrophoneInput(Node):
         if self._stream is not None:
             self._stream.cancel()
         if self._audio is not None:
-            self._audio.close("restarted")
+            old, self._audio = self._audio, None
+            await asyncio.to_thread(old.close, "restarted")  # stopping a driver stream can block
         kw = dict(queue_blocks=p["queue_blocks"], overflow=p["overflow"])
         if is_simulated(p["device"]):
             audio = open_stream("input", p, **kw)
@@ -105,23 +106,30 @@ class MicrophoneInput(Node):
         audio = ctx.own(audio)
         self._audio = audio
         audio.attach_loop(asyncio.get_running_loop())
-        audio.start()
+        if audio.simulated:
+            audio.start()
+        else:
+            await asyncio.to_thread(audio.start)
         limit = p["max_blocks"]
 
         async def body(stream):
             await stream.emit({}, {"started": audio.describe()})
             seq = expected = 0
             seen = {"overflows": 0, "dropped_blocks": 0}
+
+            async def flush():
+                for name in seen:
+                    now = getattr(audio, name)
+                    if now > seen[name]:
+                        stream.count(name, now - seen[name])
+                        seen[name] = now
+                        if name == "overflows":
+                            await stream.emit({}, {"overflow": now})
+
             try:
                 while not stream.cancelled and not audio.closed and (not limit or seq < limit):
                     item = await audio.next_block(0.2)
-                    for name in seen:
-                        now = getattr(audio, name)
-                        if now > seen[name]:
-                            stream.count(name, now - seen[name])
-                            seen[name] = now
-                            if name == "overflows":
-                                await stream.emit({}, {"overflow": now})
+                    await flush()
                     if item is None:
                         continue
                     data, t, frame = item
@@ -130,9 +138,10 @@ class MicrophoneInput(Node):
                     expected = frame + len(data)
                     await stream.emit({"block": blk, "samples": blk.samples}, {"received": seq}, time=t)
                     seq += 1
+                await flush()
             finally:
                 if limit and seq >= limit:
-                    audio.close("max_blocks reached")
+                    await asyncio.to_thread(audio.close, "max_blocks reached")
             await stream.emit({}, {"stopped": seq})
 
         self._stream = ctx.stream(body)
@@ -181,7 +190,7 @@ class SpeakerOutput(Node):
             ch = p["channels"] or data.shape[1]
             a = ctx.own(open_stream("output", p, channels=ch, sample_rate=rate, buffer_seconds=p["buffer_seconds"]))
             a.start()
-            self._audio = a
+            self._audio, self._silent = a, 0
         if rate != a.sample_rate:
             raise NodeError(f"sample rate {rate} Hz does not match the open stream ({a.sample_rate} Hz)")
         if data.shape[1] != a.channels:
@@ -347,7 +356,8 @@ class AudioBuffer(Node):
             if self._buf is not None:
                 ctx.log("audio format changed; buffer restarted", level="warning")
             self._buf = np.zeros((n, data.shape[1]), dtype=data.dtype)
-            self._pos = self._filled = self._since = 0
+            self._pos = self._filled = self._since = self._total = 0
+            self._time = None
             self._rate = rate
         k = len(data)
         if k >= n:

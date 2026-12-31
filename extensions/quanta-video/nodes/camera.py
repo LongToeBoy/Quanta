@@ -16,6 +16,24 @@ from .common import CAMERA, convert, is_simulated, load_cv2, parse_device, reado
 from .simulated import PROP_COUNT, PROP_FPS, PROP_HEIGHT, PROP_POS_FRAMES, PROP_WIDTH, SimCapture, SimError
 
 
+class Consumer:
+    """One reader of a video source: its own bounded queue, wake-up event and drop counter, so
+    two Camera Captures on one camera each receive every frame."""
+    __slots__ = ("q", "loop", "ready", "dropped")
+
+    def __init__(self, loop: asyncio.AbstractEventLoop):
+        self.q: deque = deque()
+        self.loop = loop
+        self.ready = asyncio.Event()
+        self.dropped = 0
+
+    def wake(self) -> None:
+        try:
+            self.loop.call_soon_threadsafe(self.ready.set)
+        except RuntimeError:  # the loop has closed
+            pass
+
+
 class VideoSource(Resource):
     kind = "video-source"
     release_waits_for_use = False  # the grabber thread owns every read; release stops it first
@@ -36,18 +54,17 @@ class VideoSource(Resource):
         self.max_failures = 1 if file else max(1, int(max_failures))
         self.overflow = overflow
         self.frames = 0            # frames grabbed
-        self.dropped_frames = 0    # frames discarded by the queue policy
+        self.dropped_frames = 0    # frames discarded by the queue policies (all consumers)
         self.read_failures = 0     # reads that returned no image
         self.ended = False         # the source has no more frames (end of file, camera lost)
         self.error: str | None = None
-        self._q: deque = deque()
         self._q_max = max(1, int(queue_frames))
         self._cv = threading.Condition(threading.Lock())
         self._latest = None
         self._latest_n = 0
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._loops: dict = {}
+        self._consumers: list[Consumer] = []
 
     # ----- lifecycle -----
     def open(self) -> "VideoSource":
@@ -77,6 +94,8 @@ class VideoSource(Resource):
                     cap.set(PROP_FPS, fps)
             elif self.start_frame:
                 cap.set(PROP_POS_FRAMES, self.start_frame)
+                # some containers seek to a keyframe; count from where the capture really is
+                self.start_frame = max(0, int(cap.get(PROP_POS_FRAMES) or self.start_frame))
         except SimError as exc:
             raise NodeError(str(exc)) from None
         self.native = cap
@@ -94,10 +113,19 @@ class VideoSource(Resource):
                 self._thread = threading.Thread(target=self._grab, name=f"quanta-video-{self.id}", daemon=True)
                 self._thread.start()
 
-    def attach_loop(self, loop: asyncio.AbstractEventLoop) -> asyncio.Event:
-        ev = asyncio.Event()
-        self._loops[id(ev)] = (loop, ev)
-        return ev
+    def attach(self, loop: asyncio.AbstractEventLoop) -> Consumer:
+        """Register a reader; frames grabbed from now on are queued for it until ``detach``."""
+        c = Consumer(loop)
+        with self._cv:
+            self._consumers.append(c)
+        return c
+
+    def detach(self, c: Consumer) -> None:
+        with self._cv:
+            if c in self._consumers:
+                self._consumers.remove(c)
+            c.q.clear()
+            self._cv.notify_all()  # a grabber waiting for this queue may continue
 
     def interrupt(self) -> None:
         with self._cv:
@@ -115,7 +143,8 @@ class VideoSource(Resource):
         # else: a read is stuck in the driver; the grabber releases the capture when it returns
 
     def _release_native(self) -> None:
-        n, self.native = self.native, None
+        with self._cv:  # release() and the grabber's exit may race here
+            n, self.native = self.native, None
         if n is not None:
             n.release()
 
@@ -136,7 +165,7 @@ class VideoSource(Resource):
                     self.read_failures += 1
                     fails += 1
                     index += 1
-                    if self.frame_count > 0 and index >= self.frame_count + self.start_frame \
+                    if self.frame_count > 0 and index >= self.frame_count \
                             or fails >= self.max_failures or self._stop.is_set():
                         break
                     if not self.simulated:
@@ -152,19 +181,19 @@ class VideoSource(Resource):
                 with self._cv:
                     self._latest, self._latest_n = item, self._latest_n + 1
                     self._cv.notify_all()
-                    if not self._loops:  # snapshots only: nobody reads the queue
-                        pass
-                    elif self.overflow == "wait":
-                        while len(self._q) >= self._q_max and not self._stop.is_set():
+                    if self.overflow == "wait":  # lossless: wait until every reader has room
+                        while (any(len(c.q) >= self._q_max for c in self._consumers)
+                               and not self._stop.is_set()):
                             self._cv.wait(0.1)
-                        self._q.append(item)
-                    elif len(self._q) >= self._q_max:
+                    for c in self._consumers:  # snapshots only: no readers, nothing is queued
+                        if len(c.q) < self._q_max:
+                            c.q.append(item)
+                            continue
+                        c.dropped += 1
                         self.dropped_frames += 1
                         if self.overflow == "drop_oldest":
-                            self._q.popleft()
-                            self._q.append(item)
-                    else:
-                        self._q.append(item)
+                            c.q.popleft()
+                            c.q.append(item)
                 self._wake()
         except Exception as exc:  # a driver error ends the source; consumers see ``error``
             self.error = f"{type(exc).__name__}: {exc}"
@@ -177,27 +206,26 @@ class VideoSource(Resource):
             self._wake()
 
     def _wake(self) -> None:
-        for loop, ev in list(self._loops.values()):
-            try:
-                loop.call_soon_threadsafe(ev.set)
-            except RuntimeError:  # the loop has closed
-                pass
+        with self._cv:
+            readers = list(self._consumers)
+        for c in readers:
+            c.wake()
 
     # ----- consumers -----
-    async def next_frame(self, ready: asyncio.Event, timeout: float):
-        """The oldest queued (image, time, index, position), or None after ``timeout``, at the end
-        of the source or when closed."""
+    async def next_frame(self, c: Consumer, timeout: float):
+        """The oldest frame queued for ``c`` as (image, time, index, position), or None after
+        ``timeout``, at the end of the source or when closed."""
         while True:
             with self._cv:
-                if self._q:
-                    item = self._q.popleft()
+                if c.q:
+                    item = c.q.popleft()
                     self._cv.notify_all()  # a waiting grabber may continue
                     return item
-                ready.clear()
+                c.ready.clear()
             if self.closed or self.ended:
                 return None
             try:
-                await asyncio.wait_for(ready.wait(), timeout)
+                await asyncio.wait_for(c.ready.wait(), timeout)
             except asyncio.TimeoutError:
                 return None
 
@@ -220,13 +248,16 @@ class VideoSource(Resource):
 
     @property
     def queued_frames(self) -> int:
-        return len(self._q)
+        """The longest reader queue."""
+        with self._cv:
+            return max((len(c.q) for c in self._consumers), default=0)
 
     def info(self) -> dict:
         return {"device": self.device, "file": self.file, "simulated": self.simulated, "backend": self.backend,
                 "width": self.width, "height": self.height, "fps": self.fps, "color": self.color,
                 "frame_count": self.frame_count, "frames": self.frames, "dropped_frames": self.dropped_frames,
-                "read_failures": self.read_failures, "queued_frames": self.queued_frames, "ended": self.ended,
+                "read_failures": self.read_failures, "queued_frames": self.queued_frames,
+                "consumers": len(self._consumers), "ended": self.ended,
                 "error": self.error}
 
 

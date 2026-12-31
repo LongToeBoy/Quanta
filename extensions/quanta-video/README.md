@@ -29,13 +29,17 @@ width) for gray. Frames are read-only; Frame Convert returns a new array.
 ## Grabber, queue and drops
 
 Each source has one background grabber thread that owns every read from the driver, so a slow
-camera never blocks the workflow and closing never races a read. Grabbed frames go into a queue
-of `queue_frames`; when the workflow falls behind, `drop_oldest` keeps the newest frames and
-`drop_newest` keeps the oldest. Drops are counted (`dropped_frames`, the `dropped` event) and
-visible in each frame's `index` and `dropped`. Failed reads are counted as `read_failures`;
-after 30 in a row a camera counts as lost and the capture stream ends. Video files use a
-lossless `wait` policy instead: the grabber waits for the workflow. Snapshots only take the
-latest frame, so a camera used only for snapshots queues nothing.
+driver read never runs on the workflow's event loop and closing never races a read. Opening a
+real camera and closing a source run in worker threads. Each reader (every Camera Capture or
+Video File Read attached to the source) has its own queue of `queue_frames`, so two captures
+on one Camera Open each receive every frame. When a reader falls behind, `drop_oldest` keeps
+the newest frames and `drop_newest` keeps the oldest, for that reader only. Drops are counted
+(`dropped_frames` on the capture, the `dropped` event; the source's `dropped_frames` totals
+all readers) and visible in each frame's `index` and `dropped`. Failed reads are counted as
+`read_failures`; after 30 in a row a camera counts as lost and the capture stream ends. Video
+files use a lossless `wait` policy instead: the grabber waits until every reader has room.
+Snapshots take the latest frame without a queue, so a camera used only for snapshots queues
+nothing.
 
 ## Simulated cameras
 

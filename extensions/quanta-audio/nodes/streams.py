@@ -96,12 +96,15 @@ class AudioStream(Resource):
 
     def _release(self) -> None:
         n = self.native
-        if n is not None:
-            try:
-                n.abort() if hasattr(n, "abort") else n.stop()
-            finally:
-                n.close()
-        self.interrupt()
+        graceful = self.direction == "output" and not self._interrupted
+        try:
+            if n is not None:
+                try:  # stop() plays out what the driver still holds; abort() discards it (cancel)
+                    n.stop() if graceful or not hasattr(n, "abort") else n.abort()
+                finally:
+                    n.close()
+        finally:
+            self.interrupt()
 
     # ----- inspection -----
     @property
@@ -123,8 +126,9 @@ class AudioStream(Resource):
     def _on_input(self, indata, frames, time_info, status) -> None:
         if status.input_overflow:
             self.overflows += 1
-        try:
-            lag = max(0.0, float(time_info.currentTime) - float(time_info.inputBufferAdcTime))
+        try:  # some host APIs (MME, DirectSound, some ALSA) report an ADC time of 0
+            now, adc = float(time_info.currentTime), float(time_info.inputBufferAdcTime)
+            lag = now - adc if 0 < adc <= now and now - adc < 1.0 else 0.0
         except (AttributeError, TypeError, ValueError):
             lag = 0.0
         item = (indata.copy(), time.time() - lag, self.frames)  # the driver reuses indata
@@ -177,6 +181,9 @@ class AudioStream(Resource):
         self.check()
         n = len(data)
         if n > self._out_cap:
+            if when_full == "drop_newest":
+                self.dropped_frames += n
+                return n
             if when_full != "drop_oldest":
                 raise NodeError(f"{n} frames do not fit the {self._out_cap}-frame playback buffer; "
                                 "raise buffer_seconds")

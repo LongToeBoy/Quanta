@@ -120,6 +120,7 @@ class CameraCapture(Node):
 
     def setup(self, ctx):
         self._stream = None
+        self._own = None  # the source this node opened, closed when it restarts
 
     def cancel(self):
         if self._stream is not None:
@@ -129,31 +130,38 @@ class CameraCapture(Node):
         p = self.parameters
         if self._stream is not None:
             self._stream.cancel()
+        if self._own is not None:
+            old, self._own = self._own, None
+            await asyncio.to_thread(old.close, "restarted")
         src = inputs.get("camera")
         own = src is None
         if own:
-            src = await _open(p, ctx)
-        ready = src.attach_loop(asyncio.get_running_loop())
+            src = self._own = await _open(p, ctx)
+        reader = src.attach(asyncio.get_running_loop())
         src.start()
         limit, every = p["max_frames"], p["every"]
 
         async def body(stream):
-            await stream.emit({}, {"started": src.describe()})
             seq = n = 0
             expected = None
-            seen = {"dropped_frames": src.dropped_frames, "read_failures": src.read_failures}
+            seen = {"dropped_frames": 0, "read_failures": src.read_failures}
+
+            async def flush():
+                for name in seen:
+                    now = reader.dropped if name == "dropped_frames" else src.read_failures
+                    if now > seen[name]:
+                        stream.count(name, now - seen[name])
+                        seen[name] = now
+                        if name == "dropped_frames":
+                            await stream.emit({}, {"dropped": now})
+
             try:
+                await stream.emit({}, {"started": src.describe()})
                 while not stream.cancelled and not src.closed and (not limit or seq < limit):
-                    item = await src.next_frame(ready, 0.2)
-                    for name in seen:
-                        now = getattr(src, name)
-                        if now > seen[name]:
-                            stream.count(name, now - seen[name])
-                            seen[name] = now
-                            if name == "dropped_frames":
-                                await stream.emit({}, {"dropped": now})
+                    item = await src.next_frame(reader, 0.2)
+                    await flush()
                     if item is None:
-                        if src.ended and not src.queued_frames:
+                        if src.ended and not reader.q:
                             break
                         continue
                     n += 1
@@ -164,11 +172,13 @@ class CameraCapture(Node):
                     expected = item[2] + every
                     await stream.emit({"frame": f, "image": f.image}, {"received": seq}, time=f.time)
                     seq += 1
+                await flush()
             finally:
+                src.detach(reader)
                 if src.error:
                     ctx.log(f"video source failed: {src.error}", level="error")
                 if own and limit and seq >= limit:
-                    src.close("max_frames reached")
+                    await asyncio.to_thread(src.close, "max_frames reached")
             await stream.emit({}, {"stopped": seq})
 
         self._stream = ctx.stream(body)
@@ -270,32 +280,34 @@ class VideoFileRead(Node):
         await asyncio.to_thread(src.open)
         src = ctx.own(src)
         info = src.describe()
-        ready = src.attach_loop(asyncio.get_running_loop())
+        reader = src.attach(asyncio.get_running_loop())
         src.start()
         limit, t0 = p["max_frames"], time.time()
+        offset = src.start_frame / src.fps if src.fps > 0 else 0.0
 
         async def body(stream):
             await stream.emit({}, {"started": info})
             seq = 0
-            expected = p["start"]
+            expected = src.start_frame
             try:
                 while not stream.cancelled and not src.closed and (not limit or seq < limit):
-                    item = await src.next_frame(ready, 0.5)
+                    item = await src.next_frame(reader, 0.5)
                     if item is None:
-                        if src.ended and not src.queued_frames:
+                        if src.ended and not reader.q:
                             break
                         continue
                     img, _, index, pos = item
-                    f = VideoFrame(img, "gray" if img.ndim == 2 else src.color, time=t0 + pos - p["start"] / (src.fps or 1),
+                    f = VideoFrame(img, "gray" if img.ndim == 2 else src.color, time=t0 + pos - offset,
                                    sequence=seq, index=index, dropped=max(0, index - expected), fps=src.fps,
                                    position=pos, source=src.label)
                     expected = index + 1
                     await stream.emit({"frame": f, "image": f.image}, {"received": seq}, time=f.time)
                     seq += 1
             finally:
+                src.detach(reader)
                 if src.error:
                     ctx.log(f"video file read failed: {src.error}", level="error")
-                src.close("finished")
+                await asyncio.to_thread(src.close, "finished")
             await stream.emit({}, {"stopped": seq})
 
         self._stream = ctx.stream(body)
