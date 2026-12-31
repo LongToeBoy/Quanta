@@ -1,173 +1,109 @@
 # QUANTA
 
-A domain-agnostic visual dataflow programming environment. The core provides infrastructure
-(SDK, types, graph model, execution engine, extension system). Installable extensions provide
-the functionality.
+**Quantitative Universal Architecture for Node-based Task Automation**
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and the decisions that are hard
-to reverse, and [docs/TIMING.md](docs/TIMING.md) for execution timing (triggers, clocks, busy
-policies, deterministic replay).
+QUANTA is a domain-agnostic visual dataflow programming environment. Build a graph in the browser, connect typed data ports, and decide separately when each node runs and when its results become visible. Extend it with Python, or run the same saved workflow headlessly.
 
-## Status
+**Status:** `v0.1.0-alpha` release candidate. The editor, runtime and extension manager are implemented. The public SDK may change before a stable release. See the [changelog](CHANGELOG.md) and [known limitations](#known-limitations).
 
-| Milestone | State |
-|---|---|
-| 1. Core contracts (SDK, types, manifest, workflow schema) | done |
-| 2. Execution engine (validation, event-driven timing, lifecycle, errors, headless CLI) | done |
-| 3. Web interface (Vue 3 + Vue Flow) | editor, palette, inspector, timing controls, run controls done |
-| 4. Extension management (dependency resolution, local and Git install, enable/disable UI) | done |
-| 5. Runtime observability over WebSocket | done: live states, stats, displays, logs |
-| 6. Continuous execution | done: realtime clocks, run until cancelled, live parameters, manual events |
+> **Screenshot placeholder:** Add a capture of the Arithmetic workflow in the editor, with its runtime inspector visible, before or after the first release. No screenshot is currently shipped.
 
-## Setup (Windows, PowerShell)
+## How it fits together
 
-```powershell
-uv venv --python 3.13 .venv
-uv pip install --python .venv\Scripts\python.exe -e ".[server,dev]"
-cd frontend; npm install; npm run build; cd ..
+| Term | Meaning |
+| --- | --- |
+| **Core** | The execution engine, workflow format, type system, and extension infrastructure. |
+| **Extension** (or module) | An independently installable collection of reusable functionality, typically nodes and sometimes types. |
+| **Node** | An individual computational component. A workflow can contain multiple instances of the same node. |
+| **Workflow** | A saved graph of node instances, configuration, and connections. Workflows compose extensions; they do not contain or install extension code. |
+
+Data connections carry native Python objects without serialization between nodes. Separate event connections can trigger execution or publication, chain work on completion, or drive nodes from independent clocks. A workflow can mix synchronous and asynchronous nodes, run to completion or keep running until cancelled, and report node states, timing counters, logs, and previews live in the browser. The extension manager reviews dependency changes before installing into the shared environment.
+
+## Install and run
+
+Prerequisites: **Python 3.11+** (3.13 recommended), a recent **[uv](https://docs.astral.sh/uv/getting-started/installation/)** with lockfile support, **Node.js 22.13+ in the 22.x line or 24+** with **npm 10+**, and **Git** to clone or install Git-sourced extensions. Node and npm are needed to build the browser UI, not for headless execution. Windows is the locally tested platform; Linux and macOS commands are provided below, with CI checks configured but no claim of manual desktop verification there.
+
+Clone after the repository is public, or use an extracted source archive. Run commands from the project root so the bundled extensions and workflows are discovered.
+
+```sh
+git clone https://github.com/LongToeBoy/QUANTA.git
+cd QUANTA
+uv sync --locked --python 3.13 --extra server
+npm --prefix frontend ci
+npm --prefix frontend run build
+uv run --no-sync quanta serve
 ```
 
-## Web interface
+These commands also work in Windows PowerShell. If PowerShell blocks `npm.ps1`, use `npm.cmd` instead of `npm`. For an existing environment without uv, you can install the backend with `python -m pip install -e ".[server]"` inside a virtual environment and start with `python -m quanta serve`. This pip route does not use the lockfile. The extension manager still needs uv to install Python dependencies.
 
-```powershell
-.venv\Scripts\quanta.exe serve            # http://127.0.0.1:8765, serves frontend\dist
+## Quick start
+
+1. Open [http://127.0.0.1:8765](http://127.0.0.1:8765) and select **demo-arithmetic** from **Open workflow**.
+2. Click **Run**. Constants feed arithmetic nodes; Display shows `20.0` for `(2 + 3) * 4`. Select a node to inspect its parameters and latest run stats.
+3. Change a Constant's value and rerun. Save under a new name if you want to keep the bundled example unchanged.
+
+Run the same graph without a browser:
+
+```sh
+uv run --no-sync quanta validate workflows/demo-arithmetic.json
+uv run --no-sync quanta run workflows/demo-arithmetic.json
 ```
 
-For frontend development, run `quanta serve` and, in a second shell, `cd frontend; npm run dev`
-(Vite on http://localhost:5173 with hot reload; `/api` is proxied to port 8765).
+The [user guide](docs/USER_GUIDE.md) walks through timing ports, the other examples, and extension installation.
 
-The server binds to 127.0.0.1 and refuses browser requests from non-local origins. Binding to
-another address with `--host` prints a warning: anyone who can reach the port can run
-workflows, and workflows run extension code.
+## Write a node
 
-In the editor:
-* Round handles are data ports, colored by type. Diamonds are events: orange for declared
-  event ports (for example a clock `tick`), purple for the engine control ports `@exec`,
-  `@publish`, `@done` and `@error`.
-* Control ports stay hidden until you click **timing** on a node, so simple graphs stay clean.
-  Connected control ports are always shown.
-* The Inspector edits parameters (those marked *live* can change during a run) and, under
-  **Timing**, the node's automatic execution and busy policy. While a run is active it shows
-  rate, latency, queue depth, dropped, not ready, superseded, domain crossings, custom counters
-  and the latched inputs with their metadata, and can send an event to any trigger port.
-* Validation runs on the backend after every edit. The toolbar shows the issue count; with no
-  node selected, the Inspector lists the issues.
+Create a directory named `example-scale` outside the checkout with these two files:
 
-## Headless usage
-
-```powershell
-.venv\Scripts\python.exe -m quanta nodes                       # registered node definitions
-.venv\Scripts\python.exe -m quanta extensions                  # extension load status and errors
-.venv\Scripts\python.exe -m quanta validate workflows\demo-arithmetic.json
-.venv\Scripts\python.exe -m quanta run workflows\demo-arithmetic.json
-.venv\Scripts\python.exe -m quanta run workflows\demo-feedback.json   # clocked feedback loop
-.venv\Scripts\python.exe -m quanta run my.json --until cancelled        # continuous; Ctrl+C stops
-```
-
-Extensions are loaded from `./extensions` by default. Override with `-e DIR` (repeatable) or
-`QUANTA_EXTENSIONS` (a path list).
-
-## Installing extensions
-
-In the web UI, click **Extensions** in the toolbar:
-* **Installed** lists every extension with its version, location, status, dependency checks,
-  compatibility, load error and traceback, and the available actions.
-* **Install** takes a local directory or a Git URL (with an optional ref and subdirectory) and
-  shows the installation plan before anything changes. The plan lists required and optional
-  extensions, Python packages (satisfied, missing, incompatible), the package changes uv would
-  make, missing system prerequisites with installation instructions, conflicts, and whether a
-  restart is needed. **Approve and install** runs the installation and streams its progress.
-* **Packages** lists packages that QUANTA installed for extensions and that nothing needs any
-  more. Removing them is a separate step.
-
-From the command line:
-
-```powershell
-.venv\Scripts\python.exe -m quanta ext plan C:\src\my-ext              # show the plan only
-.venv\Scripts\python.exe -m quanta ext install https://host/repo.git --ref v1.2 --subdir my-ext
-.venv\Scripts\python.exe -m quanta ext install C:\src\my-ext --editable # load in place
-.venv\Scripts\python.exe -m quanta ext disable my.ext --cascade          # also its dependents
-.venv\Scripts\python.exe -m quanta ext enable my.ext
-.venv\Scripts\python.exe -m quanta ext uninstall my.ext                  # keeps Python packages
-.venv\Scripts\python.exe -m quanta ext packages [--remove NAME ...]
-.venv\Scripts\python.exe -m quanta ext lock > extensions.lock.json
-```
-
-`install` asks for confirmation unless `--yes` is given. Python packages are installed with
-[uv](https://docs.astral.sh/uv/) into the interpreter QUANTA runs on. uv must be on PATH, or
-`QUANTA_UV` must point to it. Git installs need `git` on PATH. QUANTA never installs
-system-level software. Installed extensions live in `.quanta\extensions`, and
-`.quanta\extensions.lock.json` records their versions, sources, Git commits and resolved
-packages.
-
-## Tests
-
-```powershell
-.venv\Scripts\python.exe -m pytest -q
-```
-
-## Writing an extension
-
-```
-extensions/my-ext/
-    quanta.toml      # manifest, below
-    __init__.py      # def register(api): api.register_nodes(...); api.register_type(...)
-```
+**`quanta.toml`**
 
 ```toml
 [extension]
-id = "my.ext"
-name = "My extension"
+id = "example.scale"
+name = "Example Scale"
 version = "1.0.0"
 quanta = ">=0.1,<0.2"
-python = ">=3.11"
-python_dependencies = ["numpy>=1.26", "pywin32 ; sys_platform == 'win32'"]
-requires = { "my.base" = ">=1.2" }
-optional_requires = { "my.plots" = ">=0.3" }
-
-[extension.sources]                       # where to fetch required extensions
-"my.base" = { git = "https://example.com/my-base.git", ref = "v1.2.0" }
-
-[[extension.system_dependencies]]         # checked and reported, never installed
-name = "FFmpeg"
-kind = "executable"                       # executable | library | env | file
-check = "ffmpeg"
-optional = false
-url = "https://ffmpeg.org/download.html"
-install = { windows = "winget install Gyan.FFmpeg", linux = "sudo apt install ffmpeg", macos = "brew install ffmpeg" }
 ```
 
+**`__init__.py`**
+
 ```python
-from quanta.sdk import Node, Input, Output, Parameter
+from quanta.sdk import Input, Node, Output, Parameter
+
 
 class Scale(Node):
-    identifier = "my.ext.scale"          # must start with your extension id
+    identifier = "example.scale.multiply"
+    display_name = "Scale"
     inputs = {"x": Input("core.float")}
     outputs = {"y": Output("core.float")}
-    parameters = {"k": Parameter("float", default=2.0)}
+    parameters = {"factor": Parameter("float", default=2.0)}
 
-    def process(self, inputs, context):  # may also be `async def`
-        return {"y": inputs["x"] * self.parameters["k"]}
+    def process(self, inputs, ctx):
+        return {"y": inputs["x"] * self.parameters["factor"]}
+
 
 def register(api):
     api.register_node(Scale)
 ```
 
-`extensions/quanta-demo` and `extensions/quanta-timing` (clocks, divider, barrier, gate, event
-counter, sample) are complete examples that use nothing beyond the public SDK.
+In the editor, open **Extensions → Install**, point to the directory, and review the plan. Approve only code you trust. The [extension development reference](docs/EXTENSION_DEVELOPMENT.md) covers the full manifest, timing, custom types, dependency declarations, and tested examples.
+
+## Documentation and contributing
+
+- [User guide](docs/USER_GUIDE.md): build, inspect, save and run workflows.
+- [Execution timing](docs/TIMING.md): triggers, clocks, ordering, feedback and cancellation.
+- [Extension development](docs/EXTENSION_DEVELOPMENT.md): public Python SDK and distribution.
+- [Architecture](docs/ARCHITECTURE.md): internal boundaries and design decisions.
+- [Contributing](CONTRIBUTING.md): setup, testing and pull requests.
+- [Security](SECURITY.md): local trust model and vulnerability reporting.
 
 ## Known limitations
 
-* Extensions run as unsandboxed Python in the QUANTA process. Install only extensions you trust.
-* All extensions share one Python environment, so they must agree on package versions. The
-  installer refuses conflicting plans rather than isolating them.
-* Python modules cannot be unloaded. Upgrading an extension or a package that is already
-  imported takes effect after a backend restart, and the UI says so. Package changes are not
-  rolled back when a later installation step fails; the error lists them.
-* Sync nodes run in worker threads and cannot be forcibly interrupted on cancel. The engine
-  waits for the thread to return before it finishes the run and calls `teardown()`, so a
-  long-running sync node should check `context.cancelled`.
-* Treating outputs as read-only is a convention; nothing enforces it.
-* Caching is not implemented (the `cacheable` flag is reserved).
-* The secrets file (`.quanta/secrets.json`) is plaintext; environment variables
-  (`QUANTA_SECRET_<NAME>`) are the preferred alternative.
+- Extensions execute arbitrary Python with your permissions. The API is unauthenticated; keep it on its default loopback address. QUANTA is not designed for untrusted users or production multi-user deployment.
+- Extensions share the host's Python environment. Conflicting requirements can block installation. Changes to already imported packages or code may require restarting, and package changes are not rolled back if a later step fails.
+- System prerequisites are checked, not installed. Cancelling a synchronous thread cannot forcibly stop it. Deterministic scheduling does not make random code or external I/O reproducible.
+- Distributed execution, custom frontend extensions, and node result caching are not implemented.
+
+## License
+
+Released under the [MIT License](LICENSE).

@@ -15,6 +15,11 @@ from pathlib import Path
 from quanta.extensions.manifest import MANIFEST_NAME
 
 IGNORE = shutil.ignore_patterns(".git", "__pycache__", "*.pyc", ".venv", "node_modules", ".quanta")
+# Standard transports and local repositories only. Git enforces this list itself (it overrides
+# protocol.* config), so remote helpers and custom transports stay unreachable even after
+# url.<base>.insteadOf rewrites from the user's Git config.
+GIT_PROTOCOLS = ("https", "http", "ssh", "git", "file")
+_SCHEME_RE = re.compile(r"^([A-Za-z][A-Za-z0-9+.\-]*)://")
 
 
 class SourceError(Exception):
@@ -45,8 +50,8 @@ class Source:
             raise SourceError("subdir must be a relative path inside the source")
         if src.kind == "git" and src.editable:
             raise SourceError("editable installs are only possible from local directories")
-        if src.kind == "git" and src.location.startswith("-"):
-            raise SourceError("invalid Git URL")
+        if src.kind == "git":
+            check_git_url(src.location)
         if src.ref.startswith("-"):
             raise SourceError("invalid Git ref")
         return src
@@ -57,6 +62,18 @@ class Source:
         return s
 
 
+def check_git_url(url: str) -> None:
+    """Refuse anything but a standard transport URL, scp-style SSH address or local path."""
+    if not url or url.startswith("-") or any(ord(c) < 32 for c in url):
+        raise SourceError("invalid Git URL")
+    m = _SCHEME_RE.match(url)
+    if m:
+        if m.group(1).lower() not in GIT_PROTOCOLS:
+            raise SourceError(f"unsupported Git transport '{m.group(1)}'; use one of {', '.join(GIT_PROTOCOLS)}")
+    elif "::" in url:
+        raise SourceError("Git remote helpers ('<transport>::<address>') are not supported")
+
+
 def _git(args: list[str], cwd: Path | None = None, log=None) -> str:
     git = shutil.which("git")
     if git is None:
@@ -65,7 +82,7 @@ def _git(args: list[str], cwd: Path | None = None, log=None) -> str:
     cmd = [git, "-c", "core.hooksPath=/dev/null", "-c", "protocol.file.allow=always"] + args
     if log:
         log("$ git " + " ".join(args))
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ALLOW_PROTOCOL=":".join(GIT_PROTOCOLS))
     r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                        env=env, timeout=600)
     if r.returncode:
@@ -88,6 +105,9 @@ def fetch(src: Source, staging: Path, log=None) -> Path:
         dest = staging / "src"
         shutil.copytree(ext_dir, dest, ignore=IGNORE)
         return dest
+    check_git_url(src.location)  # manifest source hints arrive here without Source.from_dict
+    if src.ref.startswith("-"):
+        raise SourceError("invalid Git ref")
     dest = staging / "repo"
     if src.ref:
         _git(["clone", "--quiet", "--no-checkout", "--", src.location, str(dest)], log=log)

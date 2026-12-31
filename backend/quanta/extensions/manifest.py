@@ -125,6 +125,10 @@ def _system(file: Path, raw: object) -> list[SystemDependency]:
         unknown = set(item) - known
         if unknown:
             raise ManifestError(f"{file}: system dependency '{item['name']}': unknown keys {sorted(unknown)}")
+        bad = sorted(k for k in ("kind", "check", "description", "url") if not isinstance(item.get(k, ""), str))
+        if bad or not isinstance(item.get("optional", False), bool):
+            raise ManifestError(f"{file}: system dependency '{item['name']}': "
+                                + (f"{bad} must be strings" if bad else "optional must be true or false"))
         dep = SystemDependency(**item)
         if dep.kind not in SYSTEM_KINDS:
             raise ManifestError(f"{file}: system dependency '{dep.name}': kind must be one of {list(SYSTEM_KINDS)}")
@@ -146,7 +150,8 @@ def _sources(file: Path, raw: object) -> dict[str, SourceHint]:
     for dep_id, v in raw.items():
         if isinstance(v, str):
             v = {"git": v} if "://" in v or v.endswith(".git") or v.startswith("git@") else {"path": v}
-        if not isinstance(v, dict) or set(v) - {"git", "ref", "path", "subdir"} or not (v.get("git") or v.get("path")):
+        if not isinstance(v, dict) or set(v) - {"git", "ref", "path", "subdir"} or not (v.get("git") or v.get("path")) \
+                or not all(isinstance(x, str) for x in v.values()):
             raise ManifestError(f"{file}: source for '{dep_id}' needs 'git' or 'path' (optional 'ref', 'subdir')")
         out[dep_id] = SourceHint(**v)
     return out
@@ -184,7 +189,8 @@ def parse_manifest(raw: dict, directory: Path, file: Path | None = None) -> Mani
         raise ManifestError(f"{file}: {sorted(both)} listed in both requires and optional_requires")
     if ext["id"] in requires or ext["id"] in optional:
         raise ManifestError(f"{file}: an extension cannot require itself")
-    if ":" not in ext.get("entry", "__init__:register"):
+    entry = ext.get("entry", "__init__:register")
+    if not isinstance(entry, str) or ":" not in entry:
         raise ManifestError(f"{file}: entry must look like 'module:function'")
     known = {f for f in Manifest.__dataclass_fields__ if f != "path"}
     values = {k: v for k, v in ext.items() if k in known}
@@ -199,6 +205,10 @@ def load_manifest(directory: Path) -> Manifest:
         raw = tomllib.loads(file.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise ManifestError(f"{file} not found") from None
+    except UnicodeDecodeError:
+        raise ManifestError(f"{file}: not valid UTF-8") from None
+    except OSError as exc:
+        raise ManifestError(f"{file}: cannot be read: {exc.strerror or exc}") from None
     except tomllib.TOMLDecodeError as exc:
         raise ManifestError(f"{file}: invalid TOML: {exc}") from None
     return parse_manifest(raw, directory, file)

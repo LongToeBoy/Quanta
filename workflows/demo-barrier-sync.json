@@ -1,0 +1,30 @@
+{
+  "format": "quanta.workflow",
+  "schema_version": 1,
+  "id": "demo-barrier-sync",
+  "name": "Demo: two virtual clocks synchronized by a Barrier",
+  "description": "Clock A ticks every 1.0 s (3 ticks), clock B every 0.5 s (6 ticks). The Barrier fires once both have ticked since its last firing, and only then does sum add the latest index of each clock. Results: 0.0, 2.0, 5.0.",
+  "requirements": {"extensions": {"quanta.demo": "0.1.0", "quanta.timing": "0.1.0"}},
+  "settings": {"timing": {"mode": "deterministic"}},
+  "nodes": [
+    {"id": "clock_a", "type": "quanta.timing.virtual_clock", "version": "1.0.0", "position": {"x": 0, "y": 0},     "parameters": {"count": 3, "interval": 1.0}},
+    {"id": "clock_b", "type": "quanta.timing.virtual_clock", "version": "1.0.0", "position": {"x": 0, "y": 240},   "parameters": {"count": 6, "interval": 0.5}},
+    {"id": "fa",      "type": "quanta.demo.to_float",        "version": "1.0.0", "position": {"x": 260, "y": 0}},
+    {"id": "fb",      "type": "quanta.demo.to_float",        "version": "1.0.0", "position": {"x": 260, "y": 240}},
+    {"id": "sync",    "type": "quanta.timing.barrier",       "version": "1.0.0", "position": {"x": 260, "y": 120}},
+    {"id": "sum",     "type": "quanta.demo.add",             "version": "1.0.0", "position": {"x": 520, "y": 120}},
+    {"id": "pairs",   "type": "quanta.timing.event_counter", "version": "1.0.0", "position": {"x": 520, "y": 280}},
+    {"id": "show",    "type": "quanta.demo.display",         "version": "1.0.0", "position": {"x": 780, "y": 120}, "parameters": {"label": "a+b"}}
+  ],
+  "connections": [
+    {"id": "e1", "source": {"node": "clock_a", "port": "tick"},   "target": {"node": "sync",  "port": "a"}},
+    {"id": "e2", "source": {"node": "clock_b", "port": "tick"},   "target": {"node": "sync",  "port": "b"}},
+    {"id": "e3", "source": {"node": "sync",    "port": "out"},    "target": {"node": "sum",   "port": "@exec"}},
+    {"id": "e4", "source": {"node": "sync",    "port": "out"},    "target": {"node": "pairs", "port": "in"}},
+    {"id": "c1", "source": {"node": "clock_a", "port": "index"},  "target": {"node": "fa",    "port": "value"}},
+    {"id": "c2", "source": {"node": "clock_b", "port": "index"},  "target": {"node": "fb",    "port": "value"}},
+    {"id": "c3", "source": {"node": "fa",      "port": "value"},  "target": {"node": "sum",   "port": "a"}},
+    {"id": "c4", "source": {"node": "fb",      "port": "value"},  "target": {"node": "sum",   "port": "b"}},
+    {"id": "c5", "source": {"node": "sum",     "port": "result"}, "target": {"node": "show",  "port": "value"}}
+  ]
+}

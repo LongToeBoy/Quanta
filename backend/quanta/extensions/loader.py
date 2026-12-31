@@ -113,7 +113,7 @@ def python_ok(m: Manifest) -> str | None:
 
 class ExtensionManager:
     def __init__(self, nodes: NodeRegistry, types: TypeRegistry, search_paths: list[Path] | None = None,
-                 disabled: set[str] | None = None, core_version: str = quanta.__version__,
+                 disabled: set[str] | None = None, core_version: str = quanta.SDK_COMPATIBILITY_VERSION,
                  managed_dir: Path | None = None, linked: list[Path] | None = None) -> None:
         self.nodes, self.types = nodes, types
         self.search_paths = [Path(p) for p in (search_paths or [])]

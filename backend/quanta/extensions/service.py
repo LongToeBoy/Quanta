@@ -36,9 +36,9 @@ import quanta
 from quanta.extensions.loader import LOADED, SHADOWED, ExtensionRecord, missing_python_deps, python_ok
 from quanta.extensions.lockfile import LOCK_NAME, linked_paths, read_lock, write_lock
 from quanta.extensions.manifest import Manifest, ManifestError, load_manifest
-from quanta.extensions.packages import (InstallerError, PackageBackend, Resolution, applies, constraint_line,
-                                        core_requirements, imported_distributions, norm, requirement_closure,
-                                        satisfied_by)
+from quanta.extensions.packages import (BUILD_REQUIRED, InstallerError, PackageBackend, Resolution, applies,
+                                        constraint_line, core_requirements, imported_distributions, needs_build,
+                                        norm, requirement_closure, satisfied_by)
 from quanta.extensions.sources import Source, SourceError, fetch, looks_like_git
 from quanta.extensions.system import check as check_system
 
@@ -73,8 +73,8 @@ def _spec_ok(spec: str, version: str) -> bool:
 
 
 def _quanta_ok(m: Manifest) -> str | None:
-    if m.quanta and not _spec_ok(m.quanta, quanta.__version__):
-        return f"requires QUANTA {m.quanta}, this is {quanta.__version__}"
+    if m.quanta and not _spec_ok(m.quanta, quanta.SDK_COMPATIBILITY_VERSION):
+        return f"requires QUANTA {m.quanta}, this SDK is {quanta.SDK_COMPATIBILITY_VERSION}"
     return None
 
 
@@ -437,12 +437,17 @@ class ExtensionService:
         constraints, keep = self._constraints(ids)
         conflicts: list[str] = []
         problem = self.backend.available()
+        unbuilt = [d for d in needed if needs_build(Requirement(d))]
         if needed and problem:
             errors.append(problem)
+        elif unbuilt:
+            errors += [f"'{d}' {BUILD_REQUIRED}" for d in unbuilt]
         elif needed:
             res = self.backend.resolve(needed, constraints)
             py["output"] = res.output
-            if not res.ok:
+            if not res.ok and res.build_required:
+                errors.append(res.error or BUILD_REQUIRED)
+            elif not res.ok:
                 owners = ", ".join(sorted(keep)) or "none"
                 conflicts.append("the Python requirements conflict with the QUANTA core or the enabled extensions "
                                  f"({owners}): {res.error or 'resolution failed'}")

@@ -19,6 +19,7 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from packaging.markers import default_environment
 from packaging.requirements import Requirement
@@ -91,6 +92,24 @@ class Resolution:
     changes: list[Change] = field(default_factory=list)
     output: str = ""
     error: str | None = None
+    build_required: bool = False
+
+
+# Resolving or installing never builds source distributions: a build runs the package's own
+# code (setup.py, build backends) before the user approved anything, even under --dry-run.
+BUILD_REQUIRED = ("needs to be built from source, which runs the package's build code; QUANTA installs "
+                  "pre-built wheels only. Install it manually into the QUANTA environment, then plan again")
+
+
+def needs_build(req: Requirement) -> bool:
+    """A direct reference (VCS, directory, source archive) that only a build can turn into a wheel."""
+    if not req.url:
+        return False
+    try:
+        path = urlsplit(req.url).path
+    except ValueError:
+        return True  # unparseable: fail closed, the planner reports it
+    return "+" in req.url.split("://", 1)[0] or not path.lower().endswith(".whl")
 
 
 def parse_changes(output: str) -> list[Change]:
@@ -232,13 +251,15 @@ class UvBackend(PackageBackend):
             return Resolution(True)
         tmp, files = self._files(requirements, constraints)
         try:
-            args = ["pip", "install", "--python", self.python] + (["--dry-run"] if dry else []) + files
+            args = ["pip", "install", "--python", self.python, "--no-build"] + (["--dry-run"] if dry else []) + files
             r = self._run(args, log)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
         if r.returncode:
             err = [ln for ln in r.stdout.splitlines() if ln.strip()]
             msg = next((ln for ln in err if ln.lower().startswith("error")), err[-1] if err else "uv failed")
+            if re.search(r"\bbuilding\b[^\n]*\bdisabled\b", r.stdout, re.IGNORECASE):
+                return Resolution(False, [], r.stdout, f"a requirement {BUILD_REQUIRED} ({msg.strip()})", True)
             return Resolution(False, [], r.stdout, msg.strip())
         return Resolution(True, parse_changes(r.stdout), r.stdout)
 

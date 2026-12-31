@@ -4,10 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "quanta"
-version = "0.1.0"
+dynamic = ["version"]
 description = "QUANTA: a domain-agnostic visual dataflow programming environment"
 readme = "README.md"
 requires-python = ">=3.11"
+license = {file = "LICENSE"}
 dependencies = [
     "pydantic>=2.5",
     "packaging>=23",
@@ -19,6 +20,13 @@ dev = ["pytest>=8", "httpx>=0.27"]
 
 [project.scripts]
 quanta = "quanta.cli:main"
+
+[project.urls]
+Repository = "https://github.com/LongToeBoy/QUANTA"
+Issues = "https://github.com/LongToeBoy/QUANTA/issues"
+
+[tool.setuptools.dynamic]
+version = {attr = "quanta.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["backend"]

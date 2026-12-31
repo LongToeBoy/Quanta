@@ -1,12 +1,12 @@
 # QUANTA architecture
 
-Status: covers Milestones 1 (core contracts) and 2 (finite execution engine).
+For the extension-facing contract, see [Extension development](EXTENSION_DEVELOPMENT.md).
 Everything here is domain-agnostic. The core ships infrastructure; extensions ship functionality.
 
 ## 1. Layers and boundaries
 
 ```
-frontend (Vue, M3)  ──HTTP/WS──▶  quanta.api (FastAPI, M3/M5)
+frontend (Vue)  ──HTTP/WS──▶  quanta.server (FastAPI)
                                       │
              ┌────────────────────────┼─────────────────────────┐
              ▼                        ▼                         ▼
@@ -113,8 +113,9 @@ The points below are the parts that are not about timing.
 
 * Identity and metadata: id, name, version, author, description, license, repository,
   capabilities, resources, entry.
-* Compatibility: `quanta` (core versions) and `python` (interpreter versions), both PEP 440
-  specifiers.
+* Compatibility: `quanta` (SDK compatibility baseline) and `python` (interpreter
+  version), both PEP 440 specifiers. The alpha displays `0.1.0a0` as its package version
+  but preserves `0.1.0` for existing extension manifests.
 * `python_dependencies`: PEP 508 requirement strings. Environment markers are honored; a
   requirement whose marker is false on this machine is reported as not applicable.
 * `requires` / `optional_requires`: other extensions, id -> version specifier. Optional ones
@@ -158,7 +159,8 @@ Nothing from a new source is imported, and no package is installed, until the us
 
 1. **Plan** (`POST /api/extensions/plan`, `quanta ext plan`). The source (a local directory or
    a Git repository with optional ref and subdirectory) is copied or cloned into
-   `<data_dir>/staging/<token>`. Git runs with hooks disabled and no terminal prompts.
+   `<data_dir>/staging/<token>`. Git runs with hooks disabled and no terminal prompts,
+   and only standard transports are allowed.
    Manifests are read, and required extensions are resolved recursively:
    * an installed, compatible extension is reused (and enabled if it was disabled);
    * otherwise its `sources` entry is fetched and checked;
@@ -172,8 +174,9 @@ Nothing from a new source is imported, and no package is installed, until the us
    * system prerequisites with platform instructions;
    * whether a restart is needed.
 2. **Conflict check**. For missing or incompatible packages the installer dry-runs
-   `uv pip install` into QUANTA's own interpreter. The requirements of the QUANTA core and of
-   every loaded extension are passed as constraints. A failed resolution, or a downgrade or
+   `uv pip install --no-build` against QUANTA's own interpreter. If a dependency requires a
+   source build, install it manually from a trusted source, then replan. The requirements of
+   the QUANTA core and of every loaded extension are passed as constraints. A failed resolution, or a downgrade or
    removal of a package that a loaded extension uses (found through the reverse dependency
    closure), blocks the plan.
 3. **Install** (`POST /api/extensions/install` with `approve: true`). The installer runs as a
@@ -246,14 +249,14 @@ Per-extension environments would need out-of-process nodes and remain a possible
 * `subgraphs` is reserved. A future composite node is an ordinary node whose definition is a
   workflow with exposed ports, so containing workflows stay unaware of the difference.
 
-## 7. Frontend/backend communication (M3/M5)
+## 7. Frontend/backend communication
 
 * REST: `GET /api/nodes`, `GET /api/types`, `GET /api/extensions`,
-  `POST /api/validate`, `POST /api/connections/check`, CRUD on `/api/workflows`,
+  `POST /api/validate`, `POST /api/check-connection`, CRUD on `/api/workflows`,
   `POST /api/runs`, `POST /api/runs/{id}/cancel`.
-* WebSocket `/ws`: engine events, bounded previews, logs.
-* The frontend builds ordinary node UIs from `GET /api/nodes`. Custom visualizations register
-  later through an optional extension-provided JS module (deferred).
+* WebSocket `/api/ws`: engine events, bounded previews, logs.
+* The frontend builds ordinary node UIs from `GET /api/nodes`. Custom visualizations
+  are not supported in this release.
 * Bind to `127.0.0.1` by default.
 
 ## 8. Decisions that are hard to reverse
@@ -263,8 +266,7 @@ Per-extension environments would need out-of-process nodes and remain a possible
 2. **Identifier scheme** (`<extension id>.<name>` for nodes and types). Saved workflows hold
    these ids forever.
 3. **Workflow JSON shape and schema_version.** Migrations soften this but cannot undo it.
-4. **Tick and state-boundary semantics for cycles.** Feedback workflows depend on the two-phase
-   emit/absorb order.
+4. **Timing and state-boundary semantics for cycles.** Feedback workflows depend on snapshot and commit ordering.
 5. **Compatibility rules**: no implicit conversion, `core.any` only as a sink. Loosening this
    later is easy; tightening it later breaks saved workflows.
 6. **In-process, shared-environment extensions.** Sandboxing or per-extension environments
@@ -274,8 +276,10 @@ Per-extension environments would need out-of-process nodes and remain a possible
 
 ## 9. Deferred or limited
 
-* Continuous execution, queues, sync policies (M6). Caching (the `cacheable` flag is declared
-  but unused). Subgraph editing. Custom frontend components. The remote extension catalog.
+* Result caching (`cacheable` is reserved), subgraph editing, custom frontend components and a
+  remote extension catalog are not implemented.
 * Sync nodes running in threads cannot be forcibly interrupted.
 * Read-only outputs are a convention, not enforced.
 * The secrets file is plaintext on local disk.
+
+See [SECURITY.md](../SECURITY.md) for the deployment and extension trust model.

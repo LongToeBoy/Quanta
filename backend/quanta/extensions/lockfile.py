@@ -58,4 +58,5 @@ def write_lock(path: Path, lock: dict) -> None:
 
 def linked_paths(lock: dict) -> list[Path]:
     return [Path(e["path"]) for e in lock.get("extensions", {}).values()
-            if e.get("location") == "linked" and e.get("path")]
+            if isinstance(e, dict) and e.get("location") == "linked"
+            and isinstance(e.get("path"), str) and e["path"]]

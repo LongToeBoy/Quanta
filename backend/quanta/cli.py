@@ -156,8 +156,10 @@ def cmd_run(args) -> int:
     if args.verbose:
         app.engine.listeners.append(lambda e: print(json.dumps(e, default=str), file=sys.stderr))
     else:
+        display_to = sys.stderr if args.json else sys.stdout  # stdout must stay pure JSON
         app.engine.listeners.append(
-            lambda e: e["type"] == "node_display" and print(f"[{e['node']}] {e['data'].get('text', e['data'])}"))
+            lambda e: e["type"] == "node_display" and print(f"[{e['node']}] {e['data'].get('text', e['data'])}",
+                                                         file=display_to))
     try:
         res = app.run_sync(wf, targets=args.target or None, fail_fast=args.fail_fast, mode=args.mode,
                            until=args.until, max_activations=args.max_activations,

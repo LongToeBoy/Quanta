@@ -1,7 +1,8 @@
 {
   "name": "quanta-frontend",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.0-alpha",
+  "engines": { "node": "^22.13.0 || >=24.0.0", "npm": ">=10" },
   "type": "module",
   "scripts": {
     "dev": "vite",

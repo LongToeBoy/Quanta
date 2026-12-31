@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import random
 
 from quanta.sdk import Input, Node, NodeError, Output, Parameter
 
@@ -142,4 +143,27 @@ class Fail(Node):
         raise NodeError(self.parameters["message"])
 
 
-ALL_NODES = [Constant, Add, Multiply, ToFloat, Display, Counter, Delay, Wait, Fail]
+class Random(Node):
+    """Seeded uniform random float in [minimum, maximum). The same seed gives the same sequence;
+    the bounds can change while the run is live."""
+    identifier = "quanta.demo.random"
+    display_name = "Random"
+    category = "Demo/Values"
+    outputs = {"value": Output("core.float")}
+    parameters = {
+        "seed": Parameter("int", default=0),
+        "minimum": Parameter("float", default=0.0, runtime_mutable=True),
+        "maximum": Parameter("float", default=1.0, runtime_mutable=True),
+    }
+    stateful = True
+    run_in_thread = False
+
+    def reset(self):
+        self._rng = random.Random(self.parameters["seed"])
+
+    def process(self, inputs, context):
+        lo, hi = self.parameters["minimum"], self.parameters["maximum"]
+        return {"value": lo + self._rng.random() * (hi - lo)}
+
+
+ALL_NODES = [Constant, Add, Multiply, ToFloat, Display, Counter, Delay, Wait, Fail, Random]

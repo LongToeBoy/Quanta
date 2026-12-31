@@ -1,11 +1,58 @@
+# Python environments, bytecode and builds
+.venv*/
+venv/
 __pycache__/
-*.pyc
-.venv/
+*.py[cod]
 *.egg-info/
+build/
+dist/
+
+# Tests, coverage and analysis caches
 .pytest_cache/
-.quanta/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.mypy_cache/
+.pyright/
+.ruff_cache/
+.tox/
+.nox/
+
+# Frontend output and dependencies (keep lockfiles)
 node_modules/
-frontend/dist/
-frontend/node_modules/
-frontend/dist/
 *.tsbuildinfo
+
+# Local state, installed extensions, and local workflows
+.quanta/
+/extensions/*
+!/extensions/quanta-demo/
+!/extensions/quanta-timing/
+/workflows/*
+!/workflows/demo-arithmetic.json
+!/workflows/demo-barrier-sync.json
+!/workflows/demo-completion-chain.json
+!/workflows/demo-feedback.json
+!/workflows/demo-realtime-random.json
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+secrets.json
+credentials.json
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Editors, OS metadata, temporary files and logs
+.idea/
+.vscode/
+.vs/
+.DS_Store
+Thumbs.db
+*.swp
+*.tmp
+*.bak
+*.log

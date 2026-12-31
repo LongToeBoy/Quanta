@@ -1,0 +1,29 @@
+{
+  "format": "quanta.workflow",
+  "schema_version": 1,
+  "id": "demo-completion-chain",
+  "name": "Demo: completion chain (@done -> @exec)",
+  "description": "Each stage runs only when the previous one has published: count -> to_float -> x10 -> show, for 3 virtual ticks. Results: 0.0, 10.0, 20.0.",
+  "requirements": {"extensions": {"quanta.demo": "0.1.0", "quanta.timing": "0.1.0"}},
+  "settings": {"timing": {"mode": "deterministic"}},
+  "nodes": [
+    {"id": "clock", "type": "quanta.timing.virtual_clock", "version": "1.0.0", "position": {"x": -260, "y": 80}, "parameters": {"count": 3}},
+    {"id": "count", "type": "quanta.demo.counter",         "version": "1.0.0", "position": {"x": 0, "y": 80}},
+    {"id": "conv",  "type": "quanta.demo.to_float",        "version": "1.0.0", "position": {"x": 260, "y": 80}},
+    {"id": "ten",   "type": "quanta.demo.constant",        "version": "1.0.0", "position": {"x": 260, "y": 240}, "parameters": {"value": 10.0}},
+    {"id": "scale", "type": "quanta.demo.multiply",        "version": "1.0.0", "position": {"x": 520, "y": 80}},
+    {"id": "show",  "type": "quanta.demo.display",         "version": "1.0.0", "position": {"x": 780, "y": 80}, "parameters": {"label": "x10"}},
+    {"id": "done",  "type": "quanta.timing.event_counter", "version": "1.0.0", "position": {"x": 780, "y": 240}}
+  ],
+  "connections": [
+    {"id": "e1", "source": {"node": "clock", "port": "tick"},   "target": {"node": "count", "port": "@exec"}},
+    {"id": "e2", "source": {"node": "count", "port": "@done"},  "target": {"node": "conv",  "port": "@exec"}},
+    {"id": "e3", "source": {"node": "conv",  "port": "@done"},  "target": {"node": "scale", "port": "@exec"}},
+    {"id": "e4", "source": {"node": "scale", "port": "@done"},  "target": {"node": "show",  "port": "@exec"}},
+    {"id": "e5", "source": {"node": "show",  "port": "@done"},  "target": {"node": "done",  "port": "in"}},
+    {"id": "c1", "source": {"node": "count", "port": "count"},  "target": {"node": "conv",  "port": "value"}},
+    {"id": "c2", "source": {"node": "conv",  "port": "value"},  "target": {"node": "scale", "port": "a"}},
+    {"id": "c3", "source": {"node": "ten",   "port": "value"},  "target": {"node": "scale", "port": "b"}},
+    {"id": "c4", "source": {"node": "scale", "port": "result"}, "target": {"node": "show",  "port": "value"}}
+  ]
+}

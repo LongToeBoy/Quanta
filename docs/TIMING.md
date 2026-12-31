@@ -1,9 +1,6 @@
 # QUANTA execution timing
 
-This document replaces the tick model in ARCHITECTURE.md section 4. It implements the
-"Programmable Execution Timing" amendment and its simplification. The engine delivers data and
-events reliably and in a defined order. The workflow author decides what is temporally correct.
-The engine never guesses synchronization intent.
+Data and execution are separate. The engine defines delivery order; the workflow author decides when nodes should run and when their outputs should become visible.
 
 ## 1. Two kinds of ports
 
@@ -12,7 +9,7 @@ The engine never guesses synchronization intent.
 | Declared with | `Input`, `Output` | `EventInput`, `EventOutput` |
 | Carries | the latest published value (any Python object, no copy) | discrete occurrences (`Event`) |
 | Fan-in | one connection per input | any number of connections (merged in delivery order) |
-| UI | round socket, colored by type | diamond socket, white |
+| UI | round socket, colored by type | diamond socket, orange for declared ports and purple for control ports |
 
 Every node also has **implicit control ports**, named with a leading `@` so they cannot clash
 with declared ports:
@@ -62,6 +59,19 @@ emitted is delivered.**
 
 **Returning less.** An activation may return a subset of its outputs. Only those slots update,
 so downstream `all_new` consumers wait. That is the gating primitive.
+
+For example, a clock can trigger a producer while its completion triggers the consumer:
+
+```text
+Clock.tick --event--> A.@exec
+                      A.value --data---> B.input
+                      A.@done --event--> B.@exec
+```
+
+To sample the latest result on another clock instead, connect that clock to `B.@exec`.
+To control publication independently, connect another event to `A.@publish`. `B` sees the
+new value only after publication. A Barrier node can combine arrivals from two clocks before
+triggering downstream work; it does not imply that their timestamps or ticks match.
 
 ## 3. When a node is busy
 
@@ -159,7 +169,7 @@ resolved mode is reported in `run_started`.
 5. **Clock-domain crossings** are the same in both modes: latest published values plus
    metadata.
 
-Running a deterministic workflow twice gives the same `seq` order, values and event trace.
+The scheduler preserves canonical ordering for the same graph and source emissions. Repeatable values and event traces also require deterministic node logic, source inputs and external triggers. Unseeded randomness, external I/O and live edits are not automatically replayed.
 
 ### Realtime
 
