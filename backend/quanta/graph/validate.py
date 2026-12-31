@@ -204,7 +204,8 @@ def validate_workflow(workflow: Workflow, nodes: NodeRegistry, types: TypeRegist
                       port=c.target.port))
             continue
         is_data = port_kind(dcls, c.target.port, "in") == "data"
-        boundary = dcls.state_boundary
+        # A state boundary only holds while its data inputs cannot trigger it (effective auto 'never').
+        boundary = dcls.state_boundary and (dst.timing or {}).get("auto", "never") == "never"
         if is_data:
             tkey = (c.target.node, c.target.port)
             if tkey in connected_inputs:

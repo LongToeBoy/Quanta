@@ -70,7 +70,7 @@ def test_publish_trigger_holds_latest_result(app):
            [("k.tick", "c.@exec"), ("k.tick", "div.in"), ("div.out", "c.@publish"), ("c.count", "r.x")])
     res = app.run_sync(w)
     assert [s["in"]["x"] for s in seen] == [1, 3]
-    assert res.nodes["c"].superseded == 2 and res.nodes["c"].executions == 5
+    assert res.nodes["c"].superseded == 3 and res.nodes["c"].executions == 5  # 2 published, 3 never
 
 
 def test_not_ready_is_counted_not_waited(app):

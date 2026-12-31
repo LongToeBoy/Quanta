@@ -10,6 +10,8 @@ import asyncio
 import dataclasses
 import inspect
 import logging
+import contextvars
+import functools
 import threading
 import time
 import traceback as tb
@@ -40,6 +42,10 @@ class NodeState(str, Enum):
     FAILED = "failed"
     CANCELLED = "cancelled"
     DISABLED = "disabled"
+
+
+class RunFinished(RuntimeError):
+    """Raised by Run.send_event() after the run has ended."""
 
 
 class WorkflowInvalid(Exception):
@@ -266,10 +272,11 @@ class Run:
             self.retain = set(options.targets)
         else:
             self.retain = {nid for nid in self.rt if nid not in has_out}
-        # A slot may be released early when every consumer is all_new (it never re-reads old data).
+        # A slot may be released early only when no consumer can ever re-read it: every consumer is
+        # all_new, the port is one of its trigger ports, and it has no event inputs.
         self.releasable: set[tuple[str, str]] = set()
         for key, consumers in self.data_out.items():
-            if key[0] not in self.retain and all(self.rt[n].auto == "all_new" for n, _ in consumers):
+            if key[0] not in self.retain and all(self._never_rereads(self.rt[n], p) for n, p in consumers):
                 self.releasable.add(key)
 
         self.slots: dict[tuple[str, str], _Slot] = {}
@@ -284,6 +291,8 @@ class Run:
         self._failfast = False
         self._internal_error: BaseException | None = None
         self._tasks: set[asyncio.Task] = set()
+        self._threads: set[asyncio.Future] = set()
+        self._finished = False
         self._src_tasks: dict[str, asyncio.Task] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
         self._loop_thread: int | None = None
@@ -304,6 +313,10 @@ class Run:
         for r in self.rt.values():
             if r.disabled:
                 r.stats.state = NodeState.DISABLED.value
+
+    def _never_rereads(self, r: _NodeRT, port: str) -> bool:
+        return (r.auto == "all_new" and not r.cls.event_inputs and not r.publish_connected
+                and port in self._trigger_ports(r))
 
     def _resolve_auto(self, r: _NodeRT) -> str:
         if r.cls.is_source() or r.exec_connected:
@@ -337,11 +350,17 @@ class Run:
             self._emit({"type": "node_state", "node": r.id, "state": state.value, **extra})
         self._stats_dirty.add(r.id)
 
-    def _on_loop(self, fn: Callable, *args: Any) -> None:
+    def _on_loop(self, fn: Callable, *args: Any) -> bool:
+        if self._finished or (self._loop is not None and self._loop.is_closed()):
+            return False
         if self._loop is not None and threading.get_ident() != self._loop_thread:
-            self._loop.call_soon_threadsafe(fn, *args)
+            try:
+                self._loop.call_soon_threadsafe(fn, *args)
+            except RuntimeError:  # the loop closed between the check and the call
+                return False
         else:
             fn(*args)
+        return True
 
     # ----- control (thread-safe) -----
     def cancel(self, reason: str = "cancelled by user") -> None:
@@ -375,12 +394,13 @@ class Run:
             raise KeyError(f"unknown node '{node_id}'")
         if port not in ("@exec", "@publish") and port not in r.cls.event_inputs:
             raise KeyError(f"'{node_id}' has no event input '{port}'")
-        self._on_loop(self._send_event, node_id, port, payload)
+        if not self._on_loop(self._send_event, node_id, port, payload):
+            raise RunFinished(f"run {self.id} has finished")
 
     def _send_event(self, node_id: str, port: str, payload: Any) -> None:
         if self._cancelled:
             return
-        if self.mode == "deterministic":
+        if self.mode == "deterministic" or self._loop is None:
             self._external.append((node_id, port, payload))
             if self._wake is not None:
                 self._wake.set()
@@ -389,7 +409,7 @@ class Run:
 
     def _external_event(self, node_id: str, port: str, payload: Any) -> Event:
         seq = self._next_seq()
-        t = time.time() if self.mode == "realtime" or self._now is None else self._now
+        t = time.time() if self.mode == "realtime" else self._virtual_now()
         if self.options.trace:
             self.trace.append(("event", seq, "external", port, t, None))
         return Event(name="external", payload=payload, time=t, seq=seq, domain="external", source="external",
@@ -400,6 +420,9 @@ class Run:
                 "nodes": {nid: r.stats.to_dict() for nid, r in self.rt.items()}}
 
     # ----- helpers -----
+    def _virtual_now(self) -> float:
+        return 0.0 if self._now is None else self._now
+
     def _next_seq(self) -> int:
         self._seq += 1
         return self._seq
@@ -429,7 +452,13 @@ class Run:
         if inspect.iscoroutinefunction(fn):
             return await fn(*args)
         if method == "process" and type(inst).run_in_thread:
-            res = await asyncio.to_thread(fn, *args)
+            # Cancelling a task cannot stop a thread. Keep the future so execute() waits for it
+            # before finalizing and before teardown runs.
+            fut = asyncio.get_running_loop().run_in_executor(None, functools.partial(
+                contextvars.copy_context().run, fn, *args))
+            self._threads.add(fut)
+            fut.add_done_callback(self._threads.discard)
+            res = await asyncio.shield(fut)
         else:
             res = fn(*args)
         if inspect.isawaitable(res):
@@ -484,7 +513,7 @@ class Run:
                 domain, tick = next(iter(keys))
             else:
                 domain = tick = None
-                if len({d for d, _ in keys if d is not None}) > 1:
+                if any(d is not None for d, _ in keys):
                     r.stats.domain_crossings += 1
         else:
             t, domain, tick, cseq = self._now, None, None, None
@@ -567,7 +596,7 @@ class Run:
         seq = self._next_seq()
         if self.options.trace:
             self.trace.append(("event", seq, r.id, port, t, tick))
-        ev = Event(name=port, payload=payload, time=time.time() if t is None else t, seq=seq, domain=domain,
+        ev = Event(name=port, payload=payload, time=(time.time() if self.mode == "realtime" else self._virtual_now()) if t is None else t, seq=seq, domain=domain,
                    tick=tick, source=r.id)
         return [(tn, tp, dataclasses.replace(ev, port=tp)) for tn, tp in self.event_out.get((r.id, port), [])]
 
@@ -725,6 +754,9 @@ class Run:
 
     async def _main_rt(self) -> None:
         self._start_sources()
+        ext, self._external = self._external, []  # events sent before execute()
+        for nid, port, payload in ext:
+            self._spawn(self._deliver_external_rt(nid, port, payload))
         for r in self.rt.values():
             if r.auto == "once" and not r.disabled:
                 a = self._make_activation(r, "start", None)
@@ -1001,6 +1033,9 @@ class Run:
                 t.cancel()
             if self._tasks:
                 await asyncio.gather(*self._tasks, return_exceptions=True)
+            if self._threads:
+                log.info("waiting for %d node thread(s) to return", len(self._threads))
+                await asyncio.gather(*self._threads, return_exceptions=True)
             for p in self._proposals.values():
                 if not p[-1].done():
                     p[-1].cancel()
@@ -1016,23 +1051,45 @@ class Run:
         res = RunResult(self.id, status, self.mode, time.perf_counter() - start, self._activations,
                         {nid: r.stats for nid, r in self.rt.items()}, self.outputs, self.trace,
                         self._cancel_reason)
+        self._finished = True
         self._emit({"type": "run_finished", "status": status, "duration": res.duration, "reason": res.reason,
                     "activations": res.activations})
         return res
 
     def _finalize_states(self) -> None:
         failed = {nid for nid, r in self.rt.items() if r.stats.failures}
+        off_ids = {nid for nid, r in self.rt.items() if r.disabled}
+        # Blocked = never ran and has a failed/disabled/blocked upstream, propagated to a fixed point.
+        blocked: dict[str, str] = {}
+        changed = True
+        while changed:
+            changed = False
+            for nid, r in self.rt.items():
+                if nid in blocked or r.disabled or r.stats.executions or r.stats.failures:
+                    continue
+                up = self.upstream[nid]
+                bad, off, blk = sorted(up & failed), sorted(up & off_ids), sorted(up & set(blocked))
+                if bad:
+                    blocked[nid] = f"upstream node '{bad[0]}' failed"
+                elif off:
+                    blocked[nid] = f"upstream node '{off[0]}' is disabled"
+                elif blk:
+                    blocked[nid] = f"upstream node '{blk[0]}' did not run ({blocked[blk[0]]})"
+                else:
+                    continue
+                changed = True
         for r in self.rt.values():
             st = r.stats
             if r.disabled:
                 continue
+            if r.held is not None:  # completed but never published
+                st.superseded += 1
+                r.held = None
             if st.state == NodeState.RUNNING.value:
                 self._set_state(r, NodeState.CANCELLED, reason=self._cancel_reason or "cancelled")
             elif st.executions == 0 and not st.failures and st.state != NodeState.CANCELLED.value:
-                bad = sorted(self.upstream[r.id] & failed)
-                off = sorted(n for n in self.upstream[r.id] if self.rt[n].disabled)
-                if bad or off:
-                    st.reason = f"upstream node '{bad[0]}' failed" if bad else f"upstream node '{off[0]}' is disabled"
+                if r.id in blocked:
+                    st.reason = blocked[r.id]
                     self._set_state(r, NodeState.CANCELLED, reason=st.reason)
                 elif self._cancelled:
                     st.reason = self._cancel_reason or "cancelled"
@@ -1047,6 +1104,8 @@ class Run:
         if self._closed:
             return
         self._closed = True
+        if self._threads:
+            await asyncio.gather(*self._threads, return_exceptions=True)
         for nid, ctx in self._setup_ctx.items():
             try:
                 await self._call(self.rt[nid].inst, "teardown", ctx)

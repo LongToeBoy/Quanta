@@ -54,7 +54,8 @@ a node whose required inputs have no value yet, the activation is skipped and co
 2. Only after that are its events (`ctx.fire(...)`, then `@done`) delivered.
 3. If `@publish` is connected, the results are held instead. A `@publish` event commits the
    most recent held results, and `@done` follows. Results that were never published are
-   counted as `superseded`.
+   counted as `superseded`: those replaced by a newer result, plus the one still held when the
+   run ends. So `executions = published + superseded` for a node with `@publish` connected.
 
 The engine guarantees: **every value an activation published is visible before any event it
 emitted is delivered.**
@@ -91,7 +92,9 @@ Every published value and every event carries metadata. Payloads are never wrapp
 
 ```
 seq      global, strictly increasing per run (defines the order of everything)
-time     time of the cause (virtual or wall seconds, set by the source)
+time     time of the cause (virtual or wall seconds, set by the source). Deterministic mode
+         never reads the wall clock: without a source time, it uses the current virtual time
+         (0.0 before the first emission)
 domain   clock-domain id (by default, the source node id), or None if mixed
 tick     tick index within the domain, or None
 source   producing node and port
@@ -99,8 +102,9 @@ cause    seq of the event that caused the activation
 ```
 
 * An activation inherits `time`/`domain`/`tick` from its cause.
-* A data-driven activation inherits them only when every latched input agrees. Otherwise
-  `domain` and `tick` are `None`, and the activation counts as a `domain_crossing`.
+* A data-driven activation inherits them only when every latched input agrees on
+  `(domain, tick)`. Otherwise `domain` and `tick` are `None`, and, if any input carries a domain,
+  the activation counts as a `domain_crossing` (two domains, or one domain at different ticks).
 * Nodes read per-input metadata through `ctx.meta(port)`. Matching ticks, timestamps or FIFO
   consumption is the job of ordinary extension nodes built on this metadata.
 
@@ -179,24 +183,37 @@ An ordinary graph without clocks behaves like a classic finite dataflow run: eac
 once, values flow downstream, and the run ends. A workflow with an infinite realtime clock runs
 until cancelled. That is continuous execution.
 
-When the run ends, nodes that never activated because an upstream node failed are reported as
-`cancelled` with the reason.
+When the run ends, nodes that never activated because an upstream node failed or is disabled
+are reported as `cancelled` with the reason. This propagates transitively: a node whose
+upstream never ran for that reason is cancelled too.
+
+**Cancellation and threads.** Cancellation is cooperative. An async `process()` is cancelled
+at its next await. A `process()` running in a worker thread cannot be interrupted: the engine
+calls the node's `cancel()` hook and then waits for the thread to return before it reports the
+run as finished and before `teardown()` runs. Long-running thread nodes should poll
+`ctx.is_cancelled()`.
+
+**Control after the end.** `Run.cancel()` after the run has finished is a no-op.
+`Run.send_event()` raises `RunFinished` (the server answers 409). Events sent before
+`execute()` are queued and delivered when the run starts.
 
 ## 8. Object lifetimes
 
 An output slot holds its latest value until the next publication replaces it, or until the run
 ends. A queued activation holds its snapshot until it finishes. Memory is therefore bounded by
 one value per output port, plus the in-flight snapshots, plus the queues (which are bounded).
-In pure dataflow pipelines, the engine also releases a slot early once every consumer is
-data-driven and has consumed it. A consumer with `@exec` connected may read at any time, which
-keeps the slot alive.
+In pure dataflow pipelines, the engine also releases a slot early once every consumer has
+consumed it, but only when no consumer could read it again: each consumer is `all_new`, the
+port is one of its trigger (required) inputs, and it has no event inputs. Optional inputs, and
+consumers with `@exec` or event inputs, keep the slot alive.
 
 ## 9. Cycles
 
 * A data cycle needs a `state_boundary` node: a node whose data inputs never cause an activation
   in the same instant. The demo Delay is one: it has `auto = "never"`, and each `@exec` publishes
   the value it latched, which is the loop's previous result (see `workflows/demo-feedback.json`). Without one, validation reports `instantaneous_cycle`
-  as an error.
+  as an error. A node is a boundary only while its effective `auto` is `never`: overriding
+  `timing.auto` on a Delay removes the boundary, and validation reports the cycle.
 * An event cycle (`A.@done -> B.@exec -> A`) can be intentional, for example a gated loop.
   Validation reports it as the warning `event_cycle`.
 

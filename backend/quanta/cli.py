@@ -104,6 +104,24 @@ def cmd_run(args) -> int:
     return 0 if res.status == "completed" else 1
 
 
+def cmd_serve(args) -> int:
+    try:
+        import uvicorn
+        from quanta.server import create_app
+    except ImportError:
+        print('error: the server needs extra packages: pip install -e ".[server]"', file=sys.stderr)
+        return 2
+    if args.host not in ("127.0.0.1", "localhost", "::1"):
+        print(f"warning: binding to {args.host}. The API has no authentication and runs unsandboxed "
+              "extension code; anyone who can reach this address can run workflows.", file=sys.stderr)
+    app = _app(args)
+    _print_ext_problems(app)
+    static = Path(args.static) if args.static else Path.cwd() / "frontend" / "dist"
+    print(f"QUANTA {__version__} on http://{args.host}:{args.port}", file=sys.stderr)
+    uvicorn.run(create_app(app, Path(args.workflows), static), host=args.host, port=args.port, log_level="warning")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     p = argparse.ArgumentParser(prog="quanta", description="QUANTA headless tools")
@@ -131,6 +149,12 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--json", action="store_true")
     sp.add_argument("--verbose", "-v", action="store_true")
     sp.set_defaults(fn=cmd_run)
+    sp = sub.add_parser("serve", help="start the web UI / API server")
+    sp.add_argument("--host", default="127.0.0.1")
+    sp.add_argument("--port", type=int, default=8765)
+    sp.add_argument("--workflows", default="workflows", help="directory for saved workflows")
+    sp.add_argument("--static", help="built frontend directory (default ./frontend/dist)")
+    sp.set_defaults(fn=cmd_serve)
     args = p.parse_args(argv)
     try:
         return args.fn(args)
