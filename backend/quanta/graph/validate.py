@@ -149,8 +149,7 @@ def resolve_mode(workflow: Workflow, nodes: NodeRegistry, node_ids: list[str] | 
     ids = set(node_ids) if node_ids is not None else {n.id for n in workflow.nodes}
     for inst in workflow.nodes:
         cls = nodes.get(inst.type)
-        if inst.id in ids and cls is not None and not inst.disabled and cls.is_source() \
-                and cls.time_domain != "virtual":
+        if inst.id in ids and cls is not None and not inst.disabled and cls.needs_realtime():
             return "realtime"
     return "deterministic"
 
@@ -242,9 +241,10 @@ def _validate_flat(workflow: Workflow, nodes: NodeRegistry, types: TypeRegistry)
     elif mode == "deterministic":
         for inst in workflow.nodes:
             cls = nodes.get(inst.type)
-            if cls is not None and cls.is_source() and cls.time_domain != "virtual" and not inst.disabled:
+            if cls is not None and cls.needs_realtime() and not inst.disabled:
+                what = "a realtime source" if cls.is_source() else "a streaming node"
                 add(Issue("error", "nondeterministic_source",
-                          f"'{inst.type}' is a realtime source and cannot run in deterministic mode", node=inst.id))
+                          f"'{inst.type}' is {what} and cannot run in deterministic mode", node=inst.id))
 
     by_id = {n.id: n for n in workflow.nodes}
     connected_inputs: dict[tuple[str, str], Connection] = {}

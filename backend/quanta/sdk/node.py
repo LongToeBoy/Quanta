@@ -61,6 +61,9 @@ class Node:
     # Former identifiers of this node (e.g. after moving it to another extension). Workflows
     # saved with an alias load as this node; see migrate().
     aliases: ClassVar[tuple[str, ...]] = ()
+    # May call context.stream() to publish asynchronously after an activation returns (for
+    # example while reading a device). Streaming nodes need realtime mode, like realtime sources.
+    streaming: ClassVar[bool] = False
 
     def __init__(self, parameters: Mapping[str, Any] | None = None, *, instance_id: str | None = None) -> None:
         self.instance_id = instance_id
@@ -90,6 +93,11 @@ class Node:
     @classmethod
     def is_source(cls) -> bool:
         return cls.generate is not Node.generate
+
+    @classmethod
+    def needs_realtime(cls) -> bool:
+        """Realtime sources and streaming nodes cannot run in deterministic mode."""
+        return (cls.is_source() and cls.time_domain != "virtual") or cls.streaming
 
     # ----- dynamic interfaces -----
     @classmethod
@@ -251,6 +259,7 @@ class Node:
                       "side_effects": cls.side_effects, "state_boundary": cls.state_boundary,
                       "concurrent_safe": cls.concurrent_safe, "source": cls.is_source(),
                       "time_domain": cls.time_domain if cls.is_source() else None, "auto": cls.auto,
+                      "streaming": cls.streaming,
                       "executes_code": cls.executes_code, "structural": cls.structural},
             "has_template": cls.has_template(),
             "dynamic_interface": {c: bool((cls.dynamic_interface or {}).get(c)) for c in CATEGORIES},

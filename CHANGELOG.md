@@ -20,5 +20,12 @@
 - Node aliases and `Node.migrate`: renamed or moved node types keep loading, including inside subgraphs. `json` and `type` parameter kinds.
 - Duplicate nodes joined: the demo Constant, Add, Multiply, To Float, Delay and Counter and the timing Gate, Barrier, Event Counter and Sample are now aliases of their `quanta.math`, `quanta.logic` and `quanta.state` counterparts. Bundled workflows use the new identifiers; older files load unchanged.
 - Buffers, detectors and accumulators take a value arriving in the same activation as a pop, clear, flush or reset event before handling the event, so nothing is lost silently.
+- Live resources: `Resource` handles for processes, connections and devices, registered as subtypes of `core.resource`, shared by reference, never serialized. The opening node owns a handle (`context.own`); owned handles are closed when the run ends, newest first. `use()` serializes operations, `invalidate()` closes a handle after a device failure, and using a closed handle fails the node.
+- Streaming nodes (`streaming = True`, `context.stream`): background tasks that keep emitting after `process()` returns, in realtime mode, with errors reported through the node.
+- `quanta-process`: Execute Command, Start Process with streamed stdout and stderr, Process Input, Status, Wait, Stop and Environment Variable. Direct argument lists by default; shell mode is opt-in. Needs workflow trust.
+- `quanta-files`: read, write and append text and binary files (atomic writes), exists, information, directory list and create, copy, move, delete, path join and split, and File Watch. Relative paths follow `settings.files.base_directory`. Move and Delete run only on an explicit event.
+- `quanta-sqlite`: Open and Close Database, Execute SQL (parameters or script), Query, Insert, Update and Delete Rows, Begin, Commit and Rollback on a shared connection.
+- `quanta-serial` (pyserial): list, open, configure, read, read line, Receive Stream (chunks, delimiters or synchronized frames), write, flush, status and close, plus simulated `sim://echo`, `sim://telemetry` and `sim://lines` devices.
+- `quanta-usb` (optional pyusb and hidapi): USB discover, information, open, read, write, control transfers and close; HID discover, open, read, write, feature reports and close.
 
 Python package/API version: `0.1.0a0` (PEP 440). Workflow schema stays at version `1`; the existing `0.1.0` extension compatibility baseline is unchanged.

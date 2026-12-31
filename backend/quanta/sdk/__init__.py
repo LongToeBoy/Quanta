@@ -6,10 +6,12 @@ from quanta.sdk.ports import EventInput, EventOutput, Input, Output, Parameter, 
 from quanta.types.registry import TypeDef
 from quanta.types.values import Event, FileRef, Meta
 from quanta.extensions.api import ExtensionAPI
-from quanta.runtime.context import ActivationContext, SourceContext
+from quanta.runtime.context import ActivationContext, SourceContext, Stream, StreamContext
+from quanta.sdk.resources import Resource, ResourceBusy, ResourceClosed, resource_type
 
 ExecutionContext = ActivationContext
 
 __all__ = ["Node", "NodeError", "Input", "Output", "EventInput", "EventOutput", "Parameter", "ParameterError",
            "TypeDef", "Event", "FileRef", "Meta", "ExtensionAPI", "ActivationContext", "SourceContext",
-           "ExecutionContext", "PortSpec", "InterfaceError", "parse_interface", "TypeVar"]
+           "ExecutionContext", "PortSpec", "InterfaceError", "parse_interface", "TypeVar",
+           "Resource", "ResourceBusy", "ResourceClosed", "resource_type", "Stream", "StreamContext"]

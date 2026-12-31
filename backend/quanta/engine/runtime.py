@@ -26,10 +26,11 @@ from quanta.graph.model import Workflow
 from quanta.graph.subgraph import flatten
 from quanta.graph.validate import ValidationReport, port_kind, resolve_mode, validate_workflow
 from quanta.registry.nodes import NodeRegistry
-from quanta.runtime.context import ActivationContext, SourceContext
+from quanta.runtime.context import ActivationContext, SourceContext, Stream, StreamContext
 from quanta.runtime.secrets import SecretStore
 from quanta.runtime.trust import TrustStore
 from quanta.sdk.node import Node, NodeError
+from quanta.sdk.resources import ResourceScope
 from quanta.types.registry import TypeRegistry
 from quanta.types.values import Event, Meta
 
@@ -180,6 +181,8 @@ class Activation:
     cause_seq: int | None
     order: int
     created: float = field(default_factory=time.time)
+    # Streams opened by this activation start once its results are committed (realtime only).
+    gates: list = field(default_factory=list)
 
 
 class _Slot:
@@ -270,8 +273,8 @@ class Run:
             cfg = by_id[nid]
             cls = resolved_classes.get(nid)
             assert cls is not None
-            if self.mode == "deterministic" and cls.is_source() and cls.time_domain != "virtual" and not cfg.disabled:
-                raise WorkflowInvalid(report, f"'{nid}' is a realtime source and cannot run in deterministic mode")
+            if self.mode == "deterministic" and cls.needs_realtime() and not cfg.disabled:
+                raise WorkflowInvalid(report, f"'{nid}' needs realtime mode and cannot run in deterministic mode")
             self.rt[nid] = _NodeRT(nid, cls, cls(cfg.parameters, instance_id=nid), cfg, order)
         if not options.allow_side_effects:
             se = [nid for nid, r in self.rt.items() if r.cls.side_effects and not r.disabled]
@@ -334,6 +337,8 @@ class Run:
         self._sem: asyncio.Semaphore | None = None
         self._main_task: asyncio.Task | None = None
         self._setup_ctx: dict[str, ActivationContext] = {}
+        # Live resources owned by nodes of this run; closed in close() after teardown.
+        self.resources = ResourceScope()
         self._stats_dirty: set[str] = set()
         self._executed = False
         self._closed = False
@@ -479,7 +484,7 @@ class Run:
     def _ctx_kw(self, r: _NodeRT) -> dict:
         return {"run_id": self.id, "node_id": r.id, "secrets": self.engine.secrets, "emit_event": self._emit,
                 "is_cancelled": lambda: self._cancelled, "counters": r.stats.counters,
-                "settings": self.workflow.settings}
+                "settings": self.workflow.settings, "resources": self.resources}
 
     async def _call(self, inst: Node, method: str, *args: Any) -> Any:
         fn = getattr(inst, method)
@@ -594,7 +599,10 @@ class Run:
 
     async def _invoke(self, r: _NodeRT, act: Activation) -> tuple[dict, list]:
         ctx = ActivationContext(cause=act.cause, event=act.event, metas=act.metas, time=act.time,
-                                domain=act.domain, tick=act.tick, cause_seq=act.cause_seq, **self._ctx_kw(r))
+                                domain=act.domain, tick=act.tick, cause_seq=act.cause_seq,
+                                open_stream=(lambda fn, _r=r, _a=act: self._open_stream(_r, fn, _a.gates))
+                                if r.cls.streaming else None,
+                                **self._ctx_kw(r))
         st = r.stats
         self._set_state(r, NodeState.RUNNING)
         st.last_started = time.time()
@@ -759,7 +767,13 @@ class Run:
             else:
                 acts = self._react_rt(*self._hold_or_commit(r, act, outputs, fired))
                 self._set_state(r, NodeState.RUNNING if r.pending or r.running > 1 else NodeState.COMPLETED)
+                for g in act.gates:
+                    if not g.done():
+                        g.set_result(True)
         finally:
+            for g in act.gates:  # failed or cancelled: the streams it opened never start
+                if not g.done():
+                    g.set_result(False)
             r.running -= 1
             while r.pending and r.running < self._cap(r) and not self._cancelled:
                 self._start_rt(r, r.pending.popleft())
@@ -833,6 +847,43 @@ class Run:
             deliveries = self._make_events(r, "@done", None, self._now, r.id, None)
         for a in self._react_rt([], deliveries):
             await self._admit_rt(a)
+
+    # ===== streams (streaming nodes, realtime mode) =====
+    def _open_stream(self, r: _NodeRT, fn: Callable, gates: list) -> Stream:
+        handle = Stream()
+        if self.mode != "realtime":
+            raise NodeError("streams need realtime mode")
+
+        def start() -> None:
+            if self._cancelled or self._closed:
+                return
+            gate = self._loop.create_future()
+            gates.append(gate)
+            handle._attach(self._spawn(self._stream_task(r, fn, gate)), self._loop)
+        if not self._on_loop(start):
+            raise NodeError(f"run {self.id} has finished")
+        return handle
+
+    async def _run_blocking(self, fn: Callable, *args: Any) -> Any:
+        fut = asyncio.get_running_loop().run_in_executor(None, functools.partial(fn, *args))
+        self._threads.add(fut)
+        fut.add_done_callback(self._threads.discard)
+        return await fut
+
+    async def _stream_task(self, r: _NodeRT, fn: Callable, gate: asyncio.Future) -> None:
+        if not await gate:
+            return
+        ctx = StreamContext(emit=lambda *a: self._source_emit_rt(r, *a), run_blocking=self._run_blocking,
+                            **self._ctx_kw(r))
+        try:
+            await fn(ctx)
+        except asyncio.CancelledError:
+            return
+        except Exception as exc:
+            if self._cancelled:
+                return
+            for a in self._react_rt([], self._fail(r, None, exc)):
+                await self._admit_rt(a)
 
     # ===== deterministic mode =====
     async def _source_emit_det(self, r: _NodeRT, outputs: dict, events: dict, t, tick, domain) -> None:
@@ -1145,3 +1196,6 @@ class Run:
                 await self._call(self.rt[nid].inst, "teardown", ctx)
             except Exception:
                 log.exception("teardown of %s failed", nid)
+        n = await asyncio.to_thread(self.resources.close_all, "run ended")
+        if n:
+            log.info("run %s: closed %d resource(s) left open by their owners", self.id, n)

@@ -5,6 +5,7 @@ from collections.abc import Mapping
 
 from quanta.types.registry import TypeDef, TypeRegistry
 from quanta.types.values import Event, FileRef
+from quanta.sdk.resources import Resource, resource_preview
 
 
 def _is_int(v) -> bool:
@@ -24,6 +25,9 @@ BUILTIN_TYPES = [
     TypeDef("core.dict", "Dictionary", "#ba68c8", validator=lambda v: isinstance(v, Mapping)),
     TypeDef("core.event", "Event", "#fff176", validator=lambda v: isinstance(v, Event)),
     TypeDef("core.file", "File reference", "#90a4ae", validator=lambda v: isinstance(v, FileRef)),
+    TypeDef("core.resource", "Resource", "#8d6e63",
+            "A live handle (process, connection, device, stream). Shared by reference, never serialized.",
+            validator=lambda v: isinstance(v, Resource), metadata=lambda v: v.describe(), preview=resource_preview),
 ]
 
 

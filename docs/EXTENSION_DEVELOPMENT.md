@@ -1343,6 +1343,8 @@ Import only these names from `quanta.sdk`:
 | `ExtensionAPI` | the object passed to `register(api)` |
 | `ActivationContext`, `ExecutionContext`, `SourceContext` | hook contexts (`ExecutionContext` is an alias of `ActivationContext`) |
 | `PortSpec`, `InterfaceError`, `parse_interface` | per-instance (dynamic) interfaces, see section 15 |
+| `Resource`, `ResourceClosed`, `ResourceBusy`, `resource_type` | live handles and their types, see section 17 |
+| `Stream`, `StreamContext` | background streams of `streaming` nodes, see section 17 |
 
 Everything else (`quanta.engine`, `quanta.registry`, `quanta.extensions.*`, `quanta.app`, the
 `staged_*` attributes of `ExtensionAPI`, private context attributes) is internal and may
@@ -1491,3 +1493,116 @@ When a node moves to another extension or gets a new identifier, keep old workfl
   plain copy, so mutating it does not change the stored parameter.
 * `Parameter("type", default="")` holds a registered type id. The editor offers the
   registered types; empty or `"auto"` means infer when the parameter pins a type variable.
+
+## 17. Live resources and streams
+
+Processes, connections, devices and database handles are opened by one node and used by
+others. The SDK gives them one shape so every extension behaves the same.
+
+### 17.1 Resource handles
+
+```python
+from quanta.sdk import Input, Node, Output, Parameter, Resource, resource_type
+
+class Port(Resource):
+    kind = "acme-port"
+
+    def __init__(self, native, label):
+        super().__init__(label)
+        self.native = native
+
+    def _release(self):
+        self.native.close()
+
+PORT = resource_type("acme.port", Port, "Acme port")   # register with api.register_type(PORT)
+
+class OpenPort(Node):
+    identifier = "acme.open_port"
+    outputs = {"port": Output("acme.port")}
+    parameters = {"name": Parameter("string", default="")}
+
+    def process(self, inputs, ctx):
+        port = ctx.own(Port(open_native(self.parameters["name"]), self.parameters["name"]))
+        return {"port": port}
+
+class Write(Node):
+    identifier = "acme.write"
+    inputs = {"port": Input("acme.port"), "data": Input("core.bytes")}
+
+    def process(self, inputs, ctx):
+        with inputs["port"].use(timeout=5) as port:
+            port.native.write(inputs["data"])
+```
+
+* Subclass `Resource`, set `kind`, keep the native object as an attribute and free it in
+  `_release()`. Add inspector fields by overriding `info()`.
+* `resource_type(id, cls, display_name, ...)` returns a `TypeDef` whose parent is
+  `core.resource`, with an `isinstance` validator, metadata and a preview. Inputs typed
+  `core.resource` accept every handle type.
+* Handles pass by reference. `copy`/`deepcopy` return the same handle and pickling raises,
+  so a live handle never ends up in a file. Parameters cannot hold handles.
+
+### 17.2 Ownership and cleanup
+
+* `ctx.own(resource)` makes the calling node the owner. The engine closes owned resources
+  that are still open when the run ends, whether it completed, failed or was cancelled: after
+  every `teardown()`, newest first. Owning the same handle from a second node fails.
+* A node that receives a handle on an input does not own it. A Close node may still close
+  it explicitly; everyone else sees a closed handle from then on.
+* A fresh run opens fresh resources: a handle never outlives its run, and independent node
+  instances never share one unless the graph passes it between them.
+* An owner may close earlier, in `teardown()` or on an event. `close()` is idempotent and
+  thread-safe, and `_release()` runs exactly once; errors in it are logged.
+
+### 17.3 Validity, concurrency and errors
+
+* `closed` and `reason` describe the state; `check()` raises `ResourceClosed`, a
+  `NodeError`, so using a closed handle fails the node and fires `@error` like any error.
+* `with handle.use(timeout=None):` checks the handle, then holds its lock for one operation.
+  Operations on one handle from several nodes are serialized; `ResourceBusy` is raised when
+  the timeout expires. Keep operations short so readers and writers interleave.
+* Call `invalidate(reason)` when the native handle fails for good (a device was unplugged):
+  it closes the handle with that reason, and later users get `ResourceClosed`.
+* Cancellation: override `interrupt()` to make a blocking call in another thread return early
+  (for example `cancel_read()`), and call it from the node's `cancel()`. It must not close
+  the handle, since the node may not own it.
+
+### 17.4 Streams
+
+A node that reads continuously from a handle (process output, a serial port, a socket) sets
+`streaming = True` and starts a stream from `process()`:
+
+```python
+class Receive(Node):
+    identifier = "acme.receive"
+    streaming = True
+    inputs = {"port": Input("acme.port")}
+    outputs = {"data": Output("core.bytes")}
+    event_outputs = {"received": EventOutput()}
+
+    def process(self, inputs, ctx):
+        port = inputs["port"]
+
+        async def body(stream):
+            while not stream.cancelled and not port.closed:
+                data = await stream.run_blocking(port.native.read, 0.1)   # short timeout
+                if data:
+                    await stream.emit({"data": data}, {"received": len(data)})
+        self.stream = ctx.stream(body)
+```
+
+* `ctx.stream(fn)` starts `async fn(stream_context)` once the activation's own results are
+  committed. If the activation fails, the stream never starts.
+* `await stream.emit(outputs, events)` publishes like a source emission: data first, then
+  events.
+* `await stream.run_blocking(fn, *args)` runs a blocking call in a worker thread that the
+  engine waits for before teardown. Use short timeouts so cancellation takes effect quickly.
+* The stream ends when `fn` returns, when the returned `Stream`'s `cancel()` is called (it is
+  thread-safe), or when the run stops. An exception fails the node and fires `@error`.
+* A running stream keeps a finite run alive, the same way a running source does.
+* Streaming nodes need realtime mode, like realtime sources: `auto` mode picks realtime, and
+  forcing deterministic mode is a `nondeterministic_source` error.
+
+Buffering, backpressure, drop counters, timestamps and threading conventions for streams are in
+[TIMING.md section 13](TIMING.md#13-streaming-and-performance-conventions). The `quanta-process`,
+`quanta-serial` and `quanta-files` (File Watch) extensions are complete examples.

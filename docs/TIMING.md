@@ -286,3 +286,61 @@ arrived with it. A value pushed and popped in the same activation is therefore p
 lost, and an accumulator reset in the same activation as a new value restarts from `initial`
 and then adds that value. A latched input counts as new only when its sequence number changed
 since the previous activation.
+
+## 13. Streaming and performance conventions
+
+Hardware, processes and networks produce data continuously and sometimes faster than the graph
+consumes it. QUANTA does not reinterpret connections for this: a data connection still carries
+the latest value and an event still triggers one activation. Buffering is explicit, in one of
+three places, and every discarded item is counted.
+
+**1. Emission backpressure.** `await stream.emit(...)` and `await ctx.emit(...)` return only
+when the engine has accepted the emission. When a consumer uses `timing.busy = queue` and its
+queue (`timing.queue_size`) is full, the producer waits. This is FIFO with backpressure, the
+default.
+
+**2. Inside the reader.** A reader must not stall the device or the process it reads while it
+waits for the engine. Readers therefore keep a bounded buffer between the device and the
+stream, drop the oldest data when it is full, and count what they dropped:
+
+| Reader | Buffer | Counter |
+|---|---|---|
+| Process Output / Error | 4 MB before the first reader, then 4096 chunks per reader | `dropped_chunks` |
+| Serial Receive Stream | the operating system's and pyserial's input buffer | `resync_bytes` (frames skipped while looking for the header) |
+| Simulated serial devices | 4096 bytes | `overruns` on the port (like a UART overflow) |
+
+**3. In the graph.** The consumer's busy policy chooses the semantics:
+
+* *FIFO*: `queue` (bounded, backpressure) or a FIFO Queue node with an `overflow` policy
+  (`drop_oldest`, `drop_newest`, `error`).
+* *Latest value*: `latest` keeps only the newest pending activation, the right choice for
+  displays and plots; `drop` discards arrivals while busy. Both count `dropped`.
+* *Batches*: emit blocks (chunks, frames, arrays) rather than single samples where the source
+  allows it, and use Batch Collector or Rolling Buffer to group values. One activation per
+  block costs far less than one per sample.
+
+**Dropped-sample reporting.** Never drop silently. Use `ctx.count(name, n)` (or
+`stream.count`) with a descriptive name (`dropped`, `dropped_chunks`, `overruns`, `missed_ticks`);
+counters appear in the runtime inspector and the run result.
+
+**Timestamps and sequence numbers.** Every emission carries metadata: a global `seq`, and
+`time` (wall-clock Unix seconds in realtime unless the emitter passes `time=`). Pass the acquisition
+time when the device or protocol provides one. Device-side sequence numbers belong in the
+payload (the simulated telemetry frame has one), so gaps can be detected downstream.
+
+**Threads.** Emission happens on the engine's event loop, inside the stream's `async` body.
+Blocking reads go through `await stream.run_blocking(fn, ...)`; never call `emit` from a
+foreign thread. A driver callback thread should hand data to the stream body through a bounded
+queue. `Stream.cancel()` and `Resource.close()` are thread-safe.
+
+**Cancellation.** Cooperative. Blocking calls use short timeouts (0.1 to 0.2 s) so a stopping
+run ends promptly; a node's `cancel()` calls `stream.cancel()` or `resource.interrupt()`.
+
+**Sources versus streaming nodes.** A source (`generate()`) runs for the whole run and needs no
+input: clocks, simulated generators, a listener. A streaming node starts from an activation, so
+it can wait for a handle (a process, a port, a socket) produced upstream, and restarts when it
+is activated again. Both need realtime mode.
+
+**Large values.** Values travel by reference and are never copied by the engine. Do not mutate
+a value after emitting it: emit a fresh `bytes`, list or array (or a read-only view) per
+emission, and let consumers copy only when they modify.

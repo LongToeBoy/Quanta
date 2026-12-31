@@ -3,18 +3,23 @@ activations of a node never share mutable context state)."""
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, Callable
+import asyncio
+import threading
+from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from quanta.types.values import Event, Meta
 
 if TYPE_CHECKING:
     from quanta.runtime.secrets import SecretStore
+    from quanta.sdk.resources import Resource, ResourceScope
 
 
 class _BaseContext:
     def __init__(self, *, run_id: str, node_id: str, secrets: "SecretStore", emit_event: Callable[[dict], None],
-                 is_cancelled: Callable[[], bool], counters: dict[str, int], settings: dict | None = None) -> None:
+                 is_cancelled: Callable[[], bool], counters: dict[str, int], settings: dict | None = None,
+                 resources: "ResourceScope | None" = None) -> None:
         self.run_id = run_id
+        self._resources = resources
         self.node_id = node_id
         self.settings = settings or {}
         self._secrets = secrets
@@ -41,6 +46,14 @@ class _BaseContext:
     def progress(self, fraction: float | None = None, message: str | None = None) -> None:
         self._emit_event({"type": "node_progress", "node": self.node_id, "fraction": fraction, "message": message})
 
+    def own(self, resource: "Resource") -> "Resource":
+        """Make this node the owner of ``resource``: the engine closes it when the run ends,
+        unless it was closed before. Returns the resource."""
+        if self._resources is None:
+            resource.owner, resource.run_id = self.node_id, self.run_id
+            return resource
+        return self._resources.own(resource, self.node_id, self.run_id)
+
     def show(self, kind: str, data: Any) -> None:
         """Send bounded, JSON-friendly visualization data to observers (e.g. the UI)."""
         self._emit_event({"type": "node_display", "node": self.node_id, "kind": kind, "data": data})
@@ -50,8 +63,10 @@ class ActivationContext(_BaseContext):
     """Context for one activation of ``process()``."""
 
     def __init__(self, *, cause: str, event: Event | None, metas: dict[str, Meta], time: float | None,
-                 domain: str | None, tick: int | None, cause_seq: int | None, **kw: Any) -> None:
+                 domain: str | None, tick: int | None, cause_seq: int | None,
+                 open_stream: Callable[..., "Stream"] | None = None, **kw: Any) -> None:
         super().__init__(**kw)
+        self._open_stream = open_stream
         self.cause = cause  # "exec" | "event" | "data" | "start" | "external"
         self.event = event
         self.time = time
@@ -73,6 +88,17 @@ class ActivationContext(_BaseContext):
         """
         self.fired.append((port, payload, {"time": time, "domain": domain, "tick": tick}))
 
+    def stream(self, fn: Callable[["StreamContext"], Awaitable[None]]) -> "Stream":
+        """Start ``async fn(stream_context)`` in the background (``streaming = True`` nodes only).
+
+        The stream publishes with ``await stream_context.emit(outputs, events)`` like a source,
+        after this activation's own results. It ends when ``fn`` returns, when ``cancel()`` is
+        called on the returned handle, or when the run stops. An exception fails the node and
+        fires ``@error``. Callable from worker threads."""
+        if self._open_stream is None:
+            raise RuntimeError("stream() is only available to streaming nodes inside a run")
+        return self._open_stream(fn)
+
 
 class SourceContext(_BaseContext):
     """Context for a source's long-running ``generate()``."""
@@ -91,3 +117,48 @@ class SourceContext(_BaseContext):
         if isinstance(events, (list, tuple)):
             events = {e: None for e in events}
         await self._emit(outputs or {}, events or {}, time, tick, domain)
+
+
+class StreamContext(SourceContext):
+    """Context of a stream started with ``ActivationContext.stream()``."""
+
+    def __init__(self, *, run_blocking: Callable[..., Awaitable[Any]], **kw: Any) -> None:
+        super().__init__(**kw)
+        self._run_blocking = run_blocking
+
+    async def run_blocking(self, fn: Callable[..., Any], *args: Any) -> Any:
+        """Run a blocking call in a worker thread that the engine waits for before teardown.
+        Keep such calls short (use timeouts) so cancellation takes effect quickly."""
+        return await self._run_blocking(fn, *args)
+
+
+class Stream:
+    """Handle of a background stream. ``cancel()`` is thread-safe and idempotent."""
+
+    def __init__(self) -> None:
+        self._task: asyncio.Task | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._cancel_requested = False
+        self._lock = threading.Lock()
+
+    def _attach(self, task: asyncio.Task, loop: asyncio.AbstractEventLoop) -> None:
+        with self._lock:
+            self._task, self._loop = task, loop
+            cancel = self._cancel_requested
+        if cancel:
+            task.cancel()
+
+    @property
+    def running(self) -> bool:
+        return self._task is not None and not self._task.done()
+
+    def cancel(self) -> None:
+        with self._lock:
+            self._cancel_requested = True
+            task, loop = self._task, self._loop
+        if task is None or task.done() or loop is None or loop.is_closed():
+            return
+        try:
+            loop.call_soon_threadsafe(task.cancel)
+        except RuntimeError:  # loop already closed
+            pass
