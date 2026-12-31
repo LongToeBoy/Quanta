@@ -205,8 +205,9 @@ class SerialReceive(Node):
         self._stream = None
 
     def cancel(self):
-        if self._stream is not None:
-            self._stream.cancel()
+        stream = getattr(self, "_stream", None)  # a run can be cancelled before setup()
+        if stream is not None:
+            stream.cancel()
 
     def process(self, inputs, ctx):
         h: SerialHandle = inputs["connection"]

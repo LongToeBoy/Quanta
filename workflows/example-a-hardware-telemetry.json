@@ -1,0 +1,383 @@
+{
+  "format": "quanta.workflow",
+  "schema_version": 1,
+  "id": "example-a-hardware-telemetry",
+  "name": "Example A: hardware telemetry",
+  "description": "A microcontroller streams binary frames over serial: header AA 55, then a little-endian uint32 sequence number, float32 time and float32 measurement (14 bytes). Serial Receive cuts the stream into frames, Binary Unpack decodes the fields, Line Plot shows the measurement live and a Rolling Buffer keeps the last 20 values. Once a second the clock re-publishes the upload URL and its completion POSTs the latest window as JSON. The port is the simulated device sim://telemetry (no hardware needed); put a real port name such as COM3 or /dev/ttyUSB0 in Serial Open for a real instrument, and point the URL at your service (tests/http_server.py serves /echo on port 8000).",
+  "settings": {
+    "timing": {
+      "mode": "realtime"
+    }
+  },
+  "requirements": {
+    "extensions": {
+      "quanta.serial": "0.1.0",
+      "quanta.binary": "0.1.0",
+      "quanta.visualization": "0.1.0",
+      "quanta.state": "0.1.0",
+      "quanta.math": "0.1.0",
+      "quanta.timing": "0.1.0",
+      "quanta.string": "0.1.0",
+      "quanta.http": "0.1.0"
+    }
+  },
+  "nodes": [
+    {
+      "id": "port",
+      "type": "quanta.serial.open",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "port": "sim://telemetry?interval=0.05&frequency=0.5",
+        "baudrate": 115200
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "rx",
+      "type": "quanta.serial.receive",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 270.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "mode": "frames",
+        "frame_size": 14,
+        "header": "aa55"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "unpack",
+      "type": "quanta.binary.unpack",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 540.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "format": "<2xIff"
+      },
+      "disabled": false,
+      "timing": {},
+      "interface": [
+        {
+          "id": "out_values",
+          "name": "values",
+          "kind": "data",
+          "direction": "out",
+          "type": "core.list"
+        },
+        {
+          "id": "out_sequence",
+          "name": "sequence",
+          "kind": "data",
+          "direction": "out",
+          "type": "core.int"
+        },
+        {
+          "id": "out_time",
+          "name": "time",
+          "kind": "data",
+          "direction": "out",
+          "type": "core.float"
+        },
+        {
+          "id": "out_value",
+          "name": "value",
+          "kind": "data",
+          "direction": "out",
+          "type": "core.float"
+        }
+      ]
+    },
+    {
+      "id": "plot",
+      "type": "quanta.visualization.line",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 810.0,
+        "y": -150.0
+      },
+      "parameters": {
+        "title": "Measurement",
+        "history": 400,
+        "y_label": "value"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "buffer",
+      "type": "quanta.state.rolling_buffer",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 810.0,
+        "y": 75.0
+      },
+      "parameters": {
+        "capacity": 20,
+        "emit": "every"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "mean",
+      "type": "quanta.math.mean",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1080.0,
+        "y": 225.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "level",
+      "type": "quanta.visualization.number",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1350.0,
+        "y": 225.0
+      },
+      "parameters": {
+        "title": "Mean of last 20",
+        "decimals": 3
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "seq",
+      "type": "quanta.visualization.number",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 810.0,
+        "y": 300.0
+      },
+      "parameters": {
+        "title": "Frames",
+        "decimals": 0,
+        "trend": false
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "clock",
+      "type": "quanta.timing.realtime_clock",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 810.0,
+        "y": 450.0
+      },
+      "parameters": {
+        "rate": 1.0,
+        "count": 0
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "url",
+      "type": "quanta.string.constant",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1080.0,
+        "y": 450.0
+      },
+      "parameters": {
+        "value": "http://127.0.0.1:8000/echo"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "upload",
+      "type": "quanta.http.request",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1350.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "method": "POST",
+        "timeout": 5.0,
+        "body_mode": "json"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "status",
+      "type": "quanta.visualization.number",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1620.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "title": "Upload status",
+        "decimals": 0,
+        "trend": false
+      },
+      "disabled": false,
+      "timing": {}
+    }
+  ],
+  "connections": [
+    {
+      "id": "c1",
+      "source": {
+        "node": "port",
+        "port": "connection"
+      },
+      "target": {
+        "node": "rx",
+        "port": "connection"
+      }
+    },
+    {
+      "id": "c2",
+      "source": {
+        "node": "rx",
+        "port": "data"
+      },
+      "target": {
+        "node": "unpack",
+        "port": "data"
+      }
+    },
+    {
+      "id": "c3",
+      "source": {
+        "node": "unpack",
+        "port": "value"
+      },
+      "target": {
+        "node": "plot",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c4",
+      "source": {
+        "node": "unpack",
+        "port": "value"
+      },
+      "target": {
+        "node": "buffer",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c5",
+      "source": {
+        "node": "buffer",
+        "port": "window"
+      },
+      "target": {
+        "node": "mean",
+        "port": "values"
+      }
+    },
+    {
+      "id": "c6",
+      "source": {
+        "node": "mean",
+        "port": "result"
+      },
+      "target": {
+        "node": "level",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c7",
+      "source": {
+        "node": "unpack",
+        "port": "sequence"
+      },
+      "target": {
+        "node": "seq",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c8",
+      "source": {
+        "node": "clock",
+        "port": "tick"
+      },
+      "target": {
+        "node": "url",
+        "port": "@exec"
+      }
+    },
+    {
+      "id": "c9",
+      "source": {
+        "node": "url",
+        "port": "value"
+      },
+      "target": {
+        "node": "upload",
+        "port": "url"
+      }
+    },
+    {
+      "id": "c10",
+      "source": {
+        "node": "url",
+        "port": "@done"
+      },
+      "target": {
+        "node": "upload",
+        "port": "@exec"
+      }
+    },
+    {
+      "id": "c11",
+      "source": {
+        "node": "buffer",
+        "port": "window"
+      },
+      "target": {
+        "node": "upload",
+        "port": "body"
+      }
+    },
+    {
+      "id": "c12",
+      "source": {
+        "node": "upload",
+        "port": "status"
+      },
+      "target": {
+        "node": "status",
+        "port": "value"
+      }
+    }
+  ],
+  "ui": {}
+}

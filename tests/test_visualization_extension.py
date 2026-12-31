@@ -159,6 +159,15 @@ def test_spectrum_finds_the_peak_and_histogram_counts(app):
     s = spec(h)
     assert s["peak"]["x"] == pytest.approx(125, abs=1.0) and s["peak"]["y"] == pytest.approx(1.0, abs=0.05)
     assert s["y"]["unit"] == "dB" and s["x"]["unit"] == "Hz"
+    # input = spectrum: an already computed magnitude array is shown as it is, over 0 .. rate / 2
+    given = Harness(app, V + "spectrum", input="spectrum", sample_rate=1000.0)
+    mag = np.zeros(501)
+    mag[125] = 3.0
+    given({"value": mag}, metas={"value": 0.0})
+    s = spec(given)
+    assert s["peak"] == {"x": pytest.approx(125.0), "y": 3.0} and s["series"][0]["x"][-1] == pytest.approx(500.0)
+    given({"value": np.fft.rfft(np.ones(8))}, metas={"value": 1.0})  # complex: shown as magnitude
+    assert spec(given)["series"][0]["y"][0] == pytest.approx(8.0)
     hist = Harness(app, V + "histogram", bins=4, range_min=0, range_max=4)
     hist({"value": [0.5, 1.5, 1.5, 3.5, 9]}, metas={"value": 0.0})
     s = spec(hist)

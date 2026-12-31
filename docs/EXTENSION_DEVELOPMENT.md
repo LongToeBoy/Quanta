@@ -1,5 +1,7 @@
 # Developing QUANTA extensions
 
+The [extension catalog](EXTENSIONS.md) lists every bundled extension as a working reference.
+
 This is the reference for the public extension SDK (`quanta.sdk`). It covers the manifest,
 registration, nodes, lifecycle, timing, contexts, errors, value ownership, typing limits and
 distribution, followed by complete, working examples.

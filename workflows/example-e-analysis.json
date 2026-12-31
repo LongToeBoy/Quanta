@@ -1,0 +1,259 @@
+{
+  "format": "quanta.workflow",
+  "schema_version": 1,
+  "id": "example-e-analysis",
+  "name": "Example E2: reproducible analysis",
+  "description": "Replays recordings/example-sensor (from Example E1) as fast as possible. Replay is a virtual source, so the run is deterministic: a moving average over 8 samples, a hysteresis threshold counting rising crossings of 0.5, and the distribution of values come out identical on every run. Replay's signal output has the name of the recorded channel, so the pipeline would accept the live source unchanged.",
+  "settings": {},
+  "requirements": {
+    "extensions": {
+      "quanta.recording": "0.1.0",
+      "quanta.state": "0.1.0",
+      "quanta.math": "0.1.0",
+      "quanta.logic": "0.1.0",
+      "quanta.visualization": "0.1.0"
+    }
+  },
+  "nodes": [
+    {
+      "id": "replay",
+      "type": "quanta.recording.replay",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "path": "recordings/example-sensor",
+        "channels": "signal",
+        "speed": 0.0
+      },
+      "disabled": false,
+      "timing": {},
+      "interface": [
+        {
+          "id": "out_signal",
+          "name": "signal",
+          "kind": "data",
+          "direction": "out",
+          "type": "core.float"
+        }
+      ]
+    },
+    {
+      "id": "window",
+      "type": "quanta.state.rolling_buffer",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 270.0,
+        "y": 150.0
+      },
+      "parameters": {
+        "capacity": 8,
+        "emit": "every"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "average",
+      "type": "quanta.math.mean",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 540.0,
+        "y": 150.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "threshold",
+      "type": "quanta.state.threshold",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 270.0,
+        "y": 300.0
+      },
+      "parameters": {
+        "threshold": 0.5,
+        "hysteresis": 0.1
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "crossings",
+      "type": "quanta.logic.event_counter",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 540.0,
+        "y": 300.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "plot",
+      "type": "quanta.visualization.multi",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 810.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "title": "Signal and moving average",
+        "history": 200
+      },
+      "disabled": false,
+      "timing": {},
+      "interface": [
+        {
+          "id": "in_signal",
+          "name": "signal",
+          "kind": "data",
+          "direction": "in",
+          "type": "core.any"
+        },
+        {
+          "id": "in_average",
+          "name": "average",
+          "kind": "data",
+          "direction": "in",
+          "type": "core.any"
+        }
+      ]
+    },
+    {
+      "id": "count",
+      "type": "quanta.visualization.number",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 810.0,
+        "y": 300.0
+      },
+      "parameters": {
+        "title": "Rising crossings",
+        "decimals": 0,
+        "trend": false
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "hist",
+      "type": "quanta.visualization.histogram",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 810.0,
+        "y": 450.0
+      },
+      "parameters": {
+        "title": "Distribution",
+        "bins": 20
+      },
+      "disabled": false,
+      "timing": {}
+    }
+  ],
+  "connections": [
+    {
+      "id": "c1",
+      "source": {
+        "node": "replay",
+        "port": "signal"
+      },
+      "target": {
+        "node": "window",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c2",
+      "source": {
+        "node": "window",
+        "port": "window"
+      },
+      "target": {
+        "node": "average",
+        "port": "values"
+      }
+    },
+    {
+      "id": "c3",
+      "source": {
+        "node": "replay",
+        "port": "signal"
+      },
+      "target": {
+        "node": "threshold",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c4",
+      "source": {
+        "node": "threshold",
+        "port": "rising"
+      },
+      "target": {
+        "node": "crossings",
+        "port": "in"
+      }
+    },
+    {
+      "id": "c5",
+      "source": {
+        "node": "replay",
+        "port": "signal"
+      },
+      "target": {
+        "node": "plot",
+        "port": "signal"
+      }
+    },
+    {
+      "id": "c6",
+      "source": {
+        "node": "average",
+        "port": "result"
+      },
+      "target": {
+        "node": "plot",
+        "port": "average"
+      }
+    },
+    {
+      "id": "c7",
+      "source": {
+        "node": "crossings",
+        "port": "count"
+      },
+      "target": {
+        "node": "count",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c8",
+      "source": {
+        "node": "replay",
+        "port": "signal"
+      },
+      "target": {
+        "node": "hist",
+        "port": "value"
+      }
+    }
+  ],
+  "ui": {}
+}

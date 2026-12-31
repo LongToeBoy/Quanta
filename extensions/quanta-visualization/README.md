@@ -39,5 +39,6 @@ examples. Text Display covers the same use with history and formatting.
 * Plots are drawn on a 2-D canvas; there is no zoom or pan yet (enlarge a display, or set fixed
   ranges).
 * Spectrum Plot uses NumPy's FFT on the latest `size` samples; there is no averaging across
-  frames.
+  frames. Set `input = spectrum` to plot a magnitude array you computed yourself (for example
+  with `quanta.numpy` Window, FFT and Magnitude); the x axis then spans 0 to `sample_rate / 2`.
 * Image Preview does not decode compressed video itself; connect frames from `quanta-video`.

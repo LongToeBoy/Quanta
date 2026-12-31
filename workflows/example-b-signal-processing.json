@@ -1,0 +1,278 @@
+{
+  "format": "quanta.workflow",
+  "schema_version": 1,
+  "id": "example-b-signal-processing",
+  "name": "Example B: scientific signal processing",
+  "description": "Audio Input delivers 1024-sample blocks at 8 kHz; NumPy Array converts each block to float64, Flatten makes it one-dimensional, a Hann window reduces leakage, Real FFT and Magnitude (dB) compute the spectrum and Spectrum Plot (input = spectrum) shows it; the peak is near 1 kHz. The input is the synthetic device sim://sine?frequency=1000; clear the Audio Input device parameter to use the default microphone instead, or try sim://chirp or sim://noise.",
+  "settings": {},
+  "requirements": {
+    "extensions": {
+      "quanta.audio": "0.1.0",
+      "quanta.numpy": "0.1.0",
+      "quanta.visualization": "0.1.0"
+    }
+  },
+  "nodes": [
+    {
+      "id": "mic",
+      "type": "quanta.audio.microphone",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "device": "sim://sine?frequency=1000&amplitude=0.5",
+        "sample_rate": 8000,
+        "channels": 1,
+        "block_size": 1024,
+        "max_blocks": 0
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "array",
+      "type": "quanta.numpy.array",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 270.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "dtype": "float64"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "flat",
+      "type": "quanta.numpy.flatten",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 540.0,
+        "y": 0.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "window",
+      "type": "quanta.numpy.window",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 810.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "window": "hann",
+        "length": 1024
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "fft",
+      "type": "quanta.numpy.rfft",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1080.0,
+        "y": 0.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "mag",
+      "type": "quanta.numpy.magnitude",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1350.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "scale": "db",
+        "normalize": true,
+        "length": 1024,
+        "one_sided": true,
+        "floor_db": -140.0
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "spectrum",
+      "type": "quanta.visualization.spectrum",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1620.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "title": "Spectrum",
+        "input": "spectrum",
+        "sample_rate": 8000.0,
+        "unit": "dB"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "scope",
+      "type": "quanta.visualization.scope",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 270.0,
+        "y": 195.0
+      },
+      "parameters": {
+        "title": "Waveform",
+        "window": 256
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "peak",
+      "type": "quanta.numpy.max",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1620.0,
+        "y": 195.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "level",
+      "type": "quanta.visualization.number",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1890.0,
+        "y": 195.0
+      },
+      "parameters": {
+        "title": "Peak level",
+        "unit": "dB",
+        "decimals": 1
+      },
+      "disabled": false,
+      "timing": {}
+    }
+  ],
+  "connections": [
+    {
+      "id": "c1",
+      "source": {
+        "node": "mic",
+        "port": "samples"
+      },
+      "target": {
+        "node": "array",
+        "port": "values"
+      }
+    },
+    {
+      "id": "c2",
+      "source": {
+        "node": "array",
+        "port": "array"
+      },
+      "target": {
+        "node": "flat",
+        "port": "array"
+      }
+    },
+    {
+      "id": "c3",
+      "source": {
+        "node": "flat",
+        "port": "array"
+      },
+      "target": {
+        "node": "window",
+        "port": "signal"
+      }
+    },
+    {
+      "id": "c4",
+      "source": {
+        "node": "window",
+        "port": "result"
+      },
+      "target": {
+        "node": "fft",
+        "port": "array"
+      }
+    },
+    {
+      "id": "c5",
+      "source": {
+        "node": "fft",
+        "port": "result"
+      },
+      "target": {
+        "node": "mag",
+        "port": "array"
+      }
+    },
+    {
+      "id": "c6",
+      "source": {
+        "node": "mag",
+        "port": "result"
+      },
+      "target": {
+        "node": "spectrum",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c7",
+      "source": {
+        "node": "mic",
+        "port": "block"
+      },
+      "target": {
+        "node": "scope",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c8",
+      "source": {
+        "node": "mag",
+        "port": "result"
+      },
+      "target": {
+        "node": "peak",
+        "port": "array"
+      }
+    },
+    {
+      "id": "c9",
+      "source": {
+        "node": "peak",
+        "port": "value"
+      },
+      "target": {
+        "node": "level",
+        "port": "value"
+      }
+    }
+  ],
+  "ui": {}
+}

@@ -1,0 +1,709 @@
+# QUANTA extension catalog
+
+Every extension that ships in `extensions/`, its nodes, dependencies, custom data types and test
+coverage. The tables below are generated from the running registry (the node summaries are the
+first sentence of each node's description), so they match what the editor's palette shows. The
+README linked from each section has configuration, limitations and usage examples where the
+extension has one; the [user guide](USER_GUIDE.md) lists the example workflows that use them.
+
+**Optional dependencies.** An extension whose Python dependency is missing fails to load on its
+own: the core and every other extension still start, and Extensions in the editor shows the import
+error. To use them, install the packages from the table below into QUANTA's environment, for
+example `pip install pyserial numpy sounddevice soundfile opencv-python-headless websockets h11
+paho-mqtt msgpack`, plus `pyusb hidapi` for USB and HID (both optional within `quanta.usb`).
+Extensions installed through **Extensions → Install** get their declared dependencies from the
+reviewed install plan instead.
+
+**Tested versus untested.** "Automated" means the extension's behavior is covered by the pytest
+suite on this machine (Windows, Python 3.13) using local servers, temporary files and simulated
+devices. Physical hardware (serial ports, USB and HID devices, audio interfaces, cameras) and other
+operating systems have not been verified; see [manual tests with real hardware](USER_GUIDE.md#manual-tests-with-real-hardware).
+
+**Aliases.** Nodes that were merged into a more general extension keep their old identifiers as
+aliases, so existing workflows load unchanged; the alias is listed next to the node it resolves to.
+
+Generated from the loaded registry: 24 bundled extensions, 342 nodes, 19 custom data types.
+
+| Extension | Nodes | Types | Python dependencies | Capabilities |
+|---|---|---|---|---|
+| [`quanta.audio`](#quantaaudio) | 7 | 2 | `numpy>=1.24`, `sounddevice>=0.4.6`, `soundfile>=0.12` | hardware |
+| [`quanta.binary`](#quantabinary) | 22 | 0 | none | - |
+| [`quanta.code`](#quantacode) | 1 | 0 | none | code_execution |
+| [`quanta.collections`](#quantacollections) | 26 | 0 | none | - |
+| [`quanta.controls`](#quantacontrols) | 9 | 0 | none | - |
+| [`quanta.demo`](#quantademo) | 4 | 0 | none | - |
+| [`quanta.files`](#quantafiles) | 16 | 0 | none | filesystem |
+| [`quanta.http`](#quantahttp) | 1 | 1 | `httpx>=0.27,<1` | network |
+| [`quanta.logic`](#quantalogic) | 21 | 0 | none | - |
+| [`quanta.math`](#quantamath) | 41 | 0 | none | - |
+| [`quanta.network`](#quantanetwork) | 21 | 8 | `websockets>=13`, `h11>=0.14`, `paho-mqtt>=2.0` | network |
+| [`quanta.numpy`](#quantanumpy) | 44 | 1 | `numpy>=1.24` | - |
+| [`quanta.process`](#quantaprocess) | 9 | 1 | none | subprocess |
+| [`quanta.recording`](#quantarecording) | 5 | 0 | none | filesystem |
+| [`quanta.serial`](#quantaserial) | 10 | 1 | `pyserial>=3.5` | hardware |
+| [`quanta.serialization`](#quantaserialization) | 6 | 0 | `msgpack>=1.0,<2` | - |
+| [`quanta.sqlite`](#quantasqlite) | 10 | 1 | none | filesystem |
+| [`quanta.state`](#quantastate) | 14 | 0 | none | - |
+| [`quanta.string`](#quantastring) | 22 | 0 | none | - |
+| [`quanta.time`](#quantatime) | 8 | 0 | none | - |
+| [`quanta.timing`](#quantatiming) | 6 | 0 | none | - |
+| [`quanta.usb`](#quantausb) | 13 | 2 | none | hardware |
+| [`quanta.video`](#quantavideo) | 11 | 2 | `numpy>=1.24`, `opencv-python-headless>=4.8` | hardware |
+| [`quanta.visualization`](#quantavisualization) | 15 | 0 | `numpy>=1.24` | - |
+
+## quanta.audio
+
+Audio acquisition and playback: list devices, microphone input as a stream of audio blocks, speaker output, audio file read and write (WAV, FLAC, OGG and more through libsndfile), a sliding audio buffer and stream information. Sample rate, channels, block size, sample format, device selection and latency metadata. Bounded buffers with explicit overflow policies; the audio callback never blocks. Includes simulated devices (sim://) for testing without hardware. Samples are NumPy arrays.
+
+Version 0.1.0; folder `extensions/quanta-audio/`; [README](../extensions/quanta-audio/README.md).
+
+- Python dependencies: `numpy>=1.24`, `sounddevice>=0.4.6`, `soundfile>=0.12`
+- Requires extensions: `quanta.numpy`
+- Custom types: `quanta.audio.block`, `quanta.audio.stream`
+- Tested: Automated with simulated devices (sim://sine, noise, chirp, silence, null) and sound files. Real PortAudio devices: manual only.
+
+| Node | Name | Summary |
+|---|---|---|
+| `quanta.audio.devices` | Audio Device List | Audio devices known to PortAudio (index, name, host API, channel counts, default sample rate and latencies) plus the simulated devices. |
+| `quanta.audio.microphone` | Microphone Input | Captures audio as a stream of blocks (a streaming node; starts when the run starts and restarts on @exec). |
+| `quanta.audio.speaker` | Speaker Output | Plays audio blocks or sample arrays. |
+| `quanta.audio.file_read` | Audio File Read | Reads an audio file (WAV, FLAC, OGG/Vorbis, AIFF and the other formats of libsndfile; MP3 with libsndfile 1.1 or later). |
+| `quanta.audio.file_write` | Audio File Write | Writes audio blocks or sample arrays to a file. |
+| `quanta.audio.buffer` | Audio Buffer | A sliding window over incoming audio: keeps the last ``frames`` frames and outputs them as one array (oldest first), for example to feed an FFT. |
+| `quanta.audio.info` | Audio Stream Information | Information about an audio stream handle and/or an audio block: sample rate, channels, block size, sample format, device, input and output latency (seconds), and the loss counters (driver overflows and underflows, dropped blocks and frames). |
+
+## quanta.binary
+
+Bytes manipulation, struct packing and unpacking, hex and base64, integer/bytes conversion, bitwise operations and checksums (CRC-8/16/32, Adler-32, sum, XOR). Standard library only.
+
+Version 0.1.0; folder `extensions/quanta-binary/`.
+
+- Python dependencies: none
+- Custom types: none
+- Tested: Automated (no hardware involved).
+
+| Node | Name | Summary |
+|---|---|---|
+| `quanta.binary.constant` | Bytes | Publishes configured bytes, written as hex ("de ad be ef"), UTF-8 text or base64. |
+| `quanta.binary.concat` | Bytes Concatenate | The inputs joined in port order. |
+| `quanta.binary.slice` | Bytes Slice | ``data[start:stop]``; ``stop`` null means the end; negative values count from the end. |
+| `quanta.binary.length` | Bytes Length | Number of bytes. |
+| `quanta.binary.split` | Bytes Split | Splits bytes into a list: at every occurrence of ``separator`` (hex), or into chunks of ``size`` bytes (the last may be shorter). |
+| `quanta.binary.hex_encode` | Hex Encode | Bytes as hexadecimal text, optionally with a separator between bytes. |
+| `quanta.binary.hex_decode` | Hex Decode | Hexadecimal text to bytes. |
+| `quanta.binary.base64_encode` | Base64 Encode | Bytes as base64 text (standard or URL-safe alphabet). |
+| `quanta.binary.base64_decode` | Base64 Decode | Base64 text to bytes. |
+| `quanta.binary.pack` | Binary Pack | Packs the inputs (in port order) into bytes with a struct ``format``. |
+| `quanta.binary.unpack` | Binary Unpack | Unpacks bytes with a struct ``format`` starting at ``offset``. |
+| `quanta.binary.int_to_bytes` | Integer to Bytes | An integer as ``length`` bytes with explicit byte order and signedness. |
+| `quanta.binary.bytes_to_int` | Bytes to Integer | Bytes read as one integer with explicit byte order and signedness. |
+| `quanta.binary.byteswap` | Swap Byte Order | Byte-order conversion: reverses the byte order within each ``width``-byte word (2 for 16-bit, 4 for 32-bit, 8 for 64-bit values). |
+| `quanta.binary.and` | Bitwise AND | a & b. |
+| `quanta.binary.or` | Bitwise OR | a \| b. |
+| `quanta.binary.xor` | Bitwise XOR | a ^ b. |
+| `quanta.binary.not` | Bitwise NOT | Inverts every bit of a ``width``-bit unsigned value (e.g. |
+| `quanta.binary.shift_left` | Left Shift | value << bits, masked to ``width`` bits when set. |
+| `quanta.binary.shift_right` | Right Shift | value >> bits (arithmetic: a negative value stays negative), masked to ``width`` when set. |
+| `quanta.binary.extract_bits` | Extract Bits | Bit extraction: ``count`` bits starting at bit ``offset`` (bit 0 = least significant), as an unsigned integer. |
+| `quanta.binary.checksum` | CRC / Checksum | CRC or checksum of bytes. |
+
+## quanta.code
+
+Python Code node with a user-defined interface. Code is NOT sandboxed: it runs with the full permissions of the QUANTA process, and imported workflows need explicit trust before they run.
+
+Version 0.1.0; folder `extensions/quanta-code/`.
+
+- Python dependencies: none
+- Custom types: none
+- Tested: Automated (no hardware involved).
+
+| Node | Name | Summary |
+|---|---|---|
+| `quanta.code.python` | Python Code | Run your own Python for each activation. |
+
+## quanta.collections
+
+List and dictionary nodes: construct, access, modify (always on a copy), sort, filter, zip and unpack into ports. Standard library only.
+
+Version 0.1.0; folder `extensions/quanta-collections/`.
+
+- Python dependencies: none
+- Custom types: none
+- Tested: Automated (no hardware involved).
+
+| Node | Name | Summary |
+|---|---|---|
+| `quanta.collections.make_list` | Make List | List constructor: one item per input, in port order. |
+| `quanta.collections.append` | Append | A copy of the list with ``item`` added at the end. |
+| `quanta.collections.extend` | Extend | A new list: the items of ``list`` followed by the items of ``other``. |
+| `quanta.collections.insert` | Insert | A copy of the list with ``item`` inserted before ``index`` (input or parameter). |
+| `quanta.collections.remove` | Remove | A copy of the list without one item: the first item equal to ``item`` (by value), or the item at index ``item`` (by index). |
+| `quanta.collections.get` | Get by Index | The item at ``index``. |
+| `quanta.collections.set` | Set by Index | A copy of the list with the item at ``index`` replaced. |
+| `quanta.collections.slice` | Slice | ``list[start:stop:step]``. |
+| `quanta.collections.length` | Length | Number of items of a list, dict, string or bytes value. |
+| `quanta.collections.sort` | Sort | A sorted copy. |
+| `quanta.collections.reverse` | Reverse | A copy in reverse order. |
+| `quanta.collections.contains` | Contains | True when the list has an item equal to ``item``. |
+| `quanta.collections.filter` | Filter | Keeps the items for which ``item <op> value`` holds (``truthy``, ``is_null`` and ``not_null`` ignore ``value``). |
+| `quanta.collections.unpack` | Unpack List | Publishes the list's items on the outputs, in port order. |
+| `quanta.collections.range` | Range | The integers start, start + step, ... |
+| `quanta.collections.zip` | Zip | Pairs up the input lists item by item: [[a0, b0], [a1, b1], ...]. |
+| `quanta.collections.make_dict` | Make Dictionary | Dictionary constructor: one entry per input, keyed by the input's name. |
+| `quanta.collections.dict_get` | Get Value | The value under ``key``. |
+| `quanta.collections.dict_set` | Set Value | A copy of the dict with ``key`` set to ``value``. |
+| `quanta.collections.dict_remove` | Remove Key | A copy of the dict without ``key``. |
+| `quanta.collections.dict_contains` | Contains Key | True when the dict has ``key``. |
+| `quanta.collections.dict_keys` | Keys | The keys, in insertion order. |
+| `quanta.collections.dict_values` | Values | The values, in key order. |
+| `quanta.collections.dict_items` | Items | [key, value] pairs, in key order. |
+| `quanta.collections.dict_merge` | Merge | A new dict with the entries of all inputs; later inputs win on equal keys. |
+| `quanta.collections.dict_unpack` | Unpack Dictionary | Publishes the values of selected keys on outputs named after them. |
+
+## quanta.controls
+
+Interactive controls for operating workflows: Push Button, Toggle Switch, Checkbox, Slider, Knob, Numerical Input, Text Input, Dropdown and Radio Selection. Each emits typed values (bool, float, string, index) or events through ordinary ports, keeps its value in a runtime-mutable parameter, emits its starting value at run start (configurable), and then on change or on every set. Widgets are drawn on the node in the editor and on the dashboard; values arrive as set events, so headless runs and scripts can drive the same controls.
+
+Version 0.1.0; folder `extensions/quanta-controls/`; [README](../extensions/quanta-controls/README.md).
+
+- Python dependencies: none
+- Custom types: none
+- Tested: Automated (no hardware involved).
+
+| Node | Name | Summary |
+|---|---|---|
+| `quanta.controls.button` | Push Button | A momentary button: every press fires ``pressed`` and emits the press count. |
+| `quanta.controls.toggle` | Toggle Switch | An on/off switch emitting a bool. |
+| `quanta.controls.checkbox` | Checkbox | A checkbox emitting a bool (a Toggle Switch drawn as a checkbox). |
+| `quanta.controls.slider` | Slider | A number between ``minimum`` and ``maximum`` in steps of ``step``. |
+| `quanta.controls.knob` | Knob | A rotary knob: a Slider drawn as a dial. |
+| `quanta.controls.number` | Numerical Input | A typed number, emitted when submitted (Enter or leaving the field). |
+| `quanta.controls.text` | Text Input | A line (or block) of text, emitted on Enter / leaving the field, or while typing (``live``). |
+| `quanta.controls.dropdown` | Dropdown | One of ``options``; emits the option and its index. |
+| `quanta.controls.radio` | Radio Selection | One of ``options`` as radio buttons (a Dropdown drawn as a list). |
+
+## quanta.demo
+
+Trivial infrastructure test fixtures. Not a domain library.
+
+Version 0.1.0; folder `extensions/quanta-demo/`; [README](../extensions/quanta-demo/README.md).
+
+- Python dependencies: none
+- Custom types: none
+- Tested: Automated (no hardware involved).
+
+| Node | Name | Summary |
+|---|---|---|
+| `quanta.demo.display` | Display | Shows the incoming value in the run log / UI. |
+| `quanta.demo.wait` | Wait | Asynchronously waits, then passes its input through. |
+| `quanta.demo.fail` | Fail | Always fails. |
+| `quanta.demo.random` | Random | Seeded uniform random float in [minimum, maximum). |
+
+## quanta.files
+
+Read, write and append text and binary files, file information, directory listing and creation, copy, move, delete, path join/split and a polling file watcher. Standard library only.
+
+Version 0.1.0; folder `extensions/quanta-files/`; [README](../extensions/quanta-files/README.md).
+
+- Python dependencies: none
+- Custom types: none
+- Tested: Automated (no hardware involved).
+
+| Node | Name | Summary |
+|---|---|---|
+| `quanta.files.read_text` | Read Text File | Reads a whole text file. |
+| `quanta.files.write_text` | Write Text File | Writes text to a file, replacing its content (see ``if_exists``). |
+| `quanta.files.append_text` | Append Text File | Appends text to a file, creating it when missing. |
+| `quanta.files.read_binary` | Read Binary File | Reads a whole file as bytes. |
+| `quanta.files.write_binary` | Write Binary File | Writes bytes to a file, replacing its content (see ``if_exists``). |
+| `quanta.files.append_binary` | Append Binary File | Appends bytes to a file, creating it when missing. |
+| `quanta.files.exists` | File Exists | Whether something exists at the path, and what it is. |
+| `quanta.files.info` | File Information | Size, timestamps (seconds since the epoch) and name parts of an existing file or folder. |
+| `quanta.files.list_directory` | Directory List | Lists the entries of a folder, matched by a glob pattern on the entry name. |
+| `quanta.files.create_directory` | Directory Create | Creates a folder (and, optionally, missing parents). |
+| `quanta.files.copy` | File Copy | Copies a file (with its timestamps) or, recursively, a folder. |
+| `quanta.files.move` | File Move | Moves or renames a file or folder. |
+| `quanta.files.delete` | File Delete | Deletes a file, or a folder when ``recursive`` is on (an empty folder otherwise). |
+| `quanta.files.path_join` | Path Join | Joins ``parts`` (a list) or ``a`` and ``b``. |
+| `quanta.files.path_split` | Path Split | Splits a path into its parent folder, name, stem, suffix and parts. |
+| `quanta.files.watch` | File Watch | Emits an event for every file created, modified or deleted under the path (or for the file itself). |
+
+## quanta.http
+
+Asynchronous HTTP/HTTPS requests with a pooled client per node instance. No retries or polling: build those as workflows.
+
+Version 0.1.0; folder `extensions/quanta-http/`.
+
+- Python dependencies: `httpx>=0.27,<1`
+- Custom types: `quanta.http.json`
+- Tested: Automated against a local test server (tests/http_server.py).
+
+| Node | Name | Summary |
+|---|---|---|
+| `quanta.http.request` | HTTP Request | Sends one HTTP/HTTPS request per activation (explicit: connect @exec, or set the node's timing.auto). |
+
+## quanta.logic
+
+Boolean operations, comparisons, data selection (select, switch, multiplexer) and event routing (gate, router, AND, OR, counter, debounce). Standard library only.
+
+Version 0.1.0; folder `extensions/quanta-logic/`.
+
+- Python dependencies: none
+- Custom types: none
+- Tested: Automated (no hardware involved).
+
+| Node | Name | Summary |
+|---|---|---|
+| `quanta.logic.bool_constant` | Boolean | Publishes a configured boolean. |
+| `quanta.logic.and` | AND | True when both a and b are true. |
+| `quanta.logic.or` | OR | True when a or b (or both) is true. |
+| `quanta.logic.xor` | XOR | True when exactly one of a and b is true. |
+| `quanta.logic.not` | NOT | Logical negation. |
+| `quanta.logic.equal` | Equal | a == b (Python equality; see tolerance). |
+| `quanta.logic.not_equal` | Not Equal | a != b (see tolerance). |
+| `quanta.logic.greater` | Greater Than | a > b. |
+| `quanta.logic.less` | Less Than | a < b. |
+| `quanta.logic.greater_equal` | Greater or Equal | a >= b. |
+| `quanta.logic.less_equal` | Less or Equal | a <= b. |
+| `quanta.logic.select` | Conditional Select | Publishes ``if_true`` or ``if_false`` depending on ``condition``. |
+| `quanta.logic.switch` | Data Switch | Routes ``value`` to the ``true`` or the ``false`` output; the other output is not published, so only the chosen branch runs downstream. |
+| `quanta.logic.mux` | Multiplexer | Publishes the input selected by ``index`` (0-based). |
+| `quanta.logic.demux` | Demultiplexer | Publishes ``value`` on the output selected by ``index`` (0-based) only. |
+| `quanta.logic.gate` | Conditional Event Gate | Conditional Event Gate: forwards ``in`` events to ``out`` while the condition is true. Alias: `quanta.timing.gate`. |
+| `quanta.logic.router` | Event Router | Event Router: fires the arriving event on the output selected by ``route`` (0-based; data input or parameter). |
+| `quanta.logic.event_and` | Event AND | Fires ``out`` once every event input has received an event since the last firing (a barrier). Alias: `quanta.timing.barrier`. |
+| `quanta.logic.event_or` | Event OR | Fires ``out`` for every event on any input, with the same payload. |
+| `quanta.logic.event_counter` | Event Counter | Counts ``in`` events and publishes the count; ``reset`` sets it to 0. Alias: `quanta.timing.event_counter`. |
+| `quanta.logic.debounce` | Event Debounce | Suppresses bursts of events. |
+
+## quanta.math
+
+Arithmetic, functions, trigonometry (radians), statistics and constants. Generic over int and float; standard library only.
+
+Version 0.1.0; folder `extensions/quanta-math/`.
+
+- Python dependencies: none
+- Custom types: none
+- Tested: Automated (no hardware involved).
+
+| Node | Name | Summary |
+|---|---|---|
+| `quanta.math.int_constant` | Integer | Publishes a configured integer. |
+| `quanta.math.float_constant` | Float | Publishes a configured float. Alias: `quanta.demo.constant`. |
+| `quanta.math.constant` | Math Constant | A mathematical constant: pi, e, tau (2 pi), sqrt(2), ln 2, ln 10 or the golden ratio phi. |
+| `quanta.math.add` | Add | a + b. Alias: `quanta.demo.add`. |
+| `quanta.math.subtract` | Subtract | a - b. |
+| `quanta.math.multiply` | Multiply | a * b. Alias: `quanta.demo.multiply`. |
+| `quanta.math.divide` | Divide | a / b (always a float). |
+| `quanta.math.floor_divide` | Floor Divide | a // b, rounded toward negative infinity. |
+| `quanta.math.modulo` | Modulo | a mod b, with the sign of b (Python's %). |
+| `quanta.math.power` | Power | a ** b. |
+| `quanta.math.min` | Minimum | The smaller of a and b. |
+| `quanta.math.max` | Maximum | The larger of a and b. |
+| `quanta.math.abs` | Absolute Value | \|value\|. |
+| `quanta.math.negate` | Negate | -value. |
+| `quanta.math.clamp` | Clamp | Limits value to [low, high]. |
+| `quanta.math.lerp` | Linear Interpolation | Linear interpolation a + (b - a) * t. |
+| `quanta.math.map_range` | Map Range | Maps value from [in_low, in_high] onto [out_low, out_high] linearly, optionally clamped. |
+| `quanta.math.round` | Round | Rounds to ``digits`` decimal places (half to even, like Python's round). |
+| `quanta.math.floor` | Floor | Largest integer <= value. |
+| `quanta.math.ceil` | Ceiling | Smallest integer >= value. |
+| `quanta.math.to_int` | To Integer | Drops the fractional part (toward zero). |
+| `quanta.math.to_float` | To Float | Explicit conversion of a number to a float. Alias: `quanta.demo.to_float`. |
+| `quanta.math.sqrt` | Square Root | Square root (value >= 0). |
+| `quanta.math.exp` | Exponential | e ** value. |
+| `quanta.math.ln` | Natural Logarithm | ln(value), value > 0. |
+| `quanta.math.log10` | Base-10 Logarithm | log10(value), value > 0. |
+| `quanta.math.sin` | Sine | sin(value), value in radians. |
+| `quanta.math.cos` | Cosine | cos(value), value in radians. |
+| `quanta.math.tan` | Tangent | tan(value), value in radians. |
+| `quanta.math.asin` | Arcsine | asin(value) in radians, value in [-1, 1]. |
+| `quanta.math.acos` | Arccosine | acos(value) in radians, value in [-1, 1]. |
+| `quanta.math.atan` | Arctangent | atan(value) in radians. |
+| `quanta.math.radians` | Degrees to Radians | Converts degrees to radians. |
+| `quanta.math.degrees` | Radians to Degrees | Converts radians to degrees. |
+| `quanta.math.atan2` | Atan2 | atan2(y, x): the angle of the point (x, y) in radians, in (-pi, pi]. |
+| `quanta.math.mean` | Mean | Arithmetic mean. |
+| `quanta.math.median` | Median | Middle value (mean of the two middle values for even n). |
+| `quanta.math.variance` | Variance | Variance (sample or population). |
+| `quanta.math.stdev` | Standard Deviation | Standard deviation (sample or population). |
+| `quanta.math.sum` | Sum | Sum of the values (0 for an empty list); integers stay integers. |
+| `quanta.math.product` | Product | Product of the values (1 for an empty list). |
+
+## quanta.network
+
+Persistent networking: TCP client and server, UDP, WebSocket client and server, an HTTP listener with per-request response contexts, and MQTT. Servers bind to localhost unless configured otherwise. TCP and UDP need only the standard library; WebSockets, HTTP and MQTT import their libraries when used.
+
+Version 0.1.0; folder `extensions/quanta-network/`; [README](../extensions/quanta-network/README.md).
+
+- Python dependencies: `websockets>=13`, `h11>=0.14`, `paho-mqtt>=2.0`
+- Custom types: `quanta.network.http_request`, `quanta.network.http_server`, `quanta.network.mqtt_client`, `quanta.network.tcp_connection`, `quanta.network.tcp_server`, `quanta.network.udp_socket`, `quanta.network.websocket`, `quanta.network.websocket_server`
+- Tested: Automated over loopback (TCP, UDP, WebSocket, HTTP listener) and MQTT with a fake paho client (no broker). A real MQTT broker, remote hosts and TLS with real certificates: manual only.
+
+| Node | Name | Summary |
+|---|---|---|
+| `quanta.network.tcp_connect` | TCP Connect | Connects to a TCP server. |
+| `quanta.network.tcp_listen` | TCP Listen | Listens for TCP clients (a streaming node). |
+| `quanta.network.tcp_receive` | TCP Receive Stream | Receives continuously from each connection it is given (a streaming node) and emits one message per ``framing`` unit, together with the connection it came from. |
+| `quanta.network.tcp_read` | TCP Read | Reads one message and returns it (request/response style). |
+| `quanta.network.tcp_send` | TCP Send | Sends bytes, text, a list of byte values, or JSON (dict/list). |
+| `quanta.network.tcp_close` | TCP Close | Closes a connection or a server now. |
+| `quanta.network.udp_open` | UDP Open | Binds a UDP socket. |
+| `quanta.network.udp_send` | UDP Send | Sends one datagram (bytes, text, byte list or JSON) to ``host:port``, or to the socket's default destination when they are empty. |
+| `quanta.network.udp_receive` | UDP Receive Stream | Emits every received datagram with its sender (a streaming node). |
+| `quanta.network.udp_close` | UDP Close | Closes the socket now (owned sockets also close when the run ends). |
+| `quanta.network.websocket_connect` | WebSocket Connect | Connects to a ws:// or wss:// URL. |
+| `quanta.network.websocket_listen` | WebSocket Listen | A WebSocket server (a streaming node). |
+| `quanta.network.websocket_receive` | WebSocket Receive Stream | Emits every message of each connection it is given (a streaming node). |
+| `quanta.network.websocket_send` | WebSocket Send | Sends one message: bytes go as a binary message, everything else as text (dict and list as JSON). |
+| `quanta.network.websocket_close` | WebSocket Close | Closes a connection (with a close code and reason) or a server. |
+| `quanta.network.http_listener` | HTTP Listener | Serves HTTP (a streaming node). |
+| `quanta.network.http_response` | HTTP Response | Answers the request it is given. |
+| `quanta.network.mqtt_connect` | MQTT Connect | Connects to an MQTT broker and stays connected (paho reconnects automatically). |
+| `quanta.network.mqtt_publish` | MQTT Publish | Publishes one message. |
+| `quanta.network.mqtt_receive` | MQTT Receive Stream | Subscribes to ``topic`` (wildcards + and # allowed) and emits each message (a streaming node). |
+| `quanta.network.mqtt_disconnect` | MQTT Disconnect | Disconnects now (owned clients also disconnect when the run ends). |
+
+## quanta.numpy
+
+NumPy arrays as a native value type: construction (array, zeros, ones, arange, linspace), shape (reshape, flatten, transpose, concatenate, stack, slice, broadcast, cast), elementwise arithmetic with broadcasting, matrix multiplication, dot, norm, reductions (mean, standard deviation, min, max, sum), FFTs and spectra (magnitude, phase, frequency bins, windows) and conversions to lists and bytes. Arrays pass between nodes by reference, never serialized.
+
+Version 0.1.0; folder `extensions/quanta-numpy/`; [README](../extensions/quanta-numpy/README.md).
+
+- Python dependencies: `numpy>=1.24`
+- Custom types: `quanta.numpy.ndarray`
+- Tested: Automated (no hardware involved).
+
+| Node | Name | Summary |
+|---|---|---|
+| `quanta.numpy.array` | Array | Builds an array from the ``values`` input (a list, nested lists, a number or an array) or, when it is not connected, from the ``values`` parameter. |
+| `quanta.numpy.zeros` | Zeros | An array of zeros with the given shape and dtype. |
+| `quanta.numpy.ones` | Ones | An array of ones with the given shape and dtype. |
+| `quanta.numpy.full` | Full | An array filled with ``fill_value``. |
+| `quanta.numpy.arange` | Arange | Evenly spaced values in the half-open interval [start, stop) with the given step. |
+| `quanta.numpy.linspace` | Linspace | ``num`` evenly spaced values from start to stop (stop included unless ``endpoint`` is off). |
+| `quanta.numpy.copy` | Copy Array | An independent, writable copy (C order). |
+| `quanta.numpy.reshape` | Reshape | A new shape with the same number of elements; one dimension may be -1 (inferred). |
+| `quanta.numpy.flatten` | Flatten | A 1-D array of all elements (a view when possible). |
+| `quanta.numpy.transpose` | Transpose | Permutes the axes: reversed by default, or in the order given by ``axes``. |
+| `quanta.numpy.concatenate` | Concatenate | Joins arrays along an existing axis: the ``arrays`` list, then ``a``, ``b`` and ``c``. |
+| `quanta.numpy.stack` | Stack | Joins same-shaped arrays along a new axis: the ``arrays`` list, then ``a``, ``b`` and ``c``. |
+| `quanta.numpy.slice` | Slice | Basic indexing with NumPy syntax, e.g. |
+| `quanta.numpy.broadcast_to` | Broadcast To | A read-only view of the array broadcast to ``shape`` (NumPy broadcasting rules). |
+| `quanta.numpy.astype` | Cast | Converts to another dtype. |
+| `quanta.numpy.info` | Array Information | Shape, dtype, number of dimensions, element count and size in bytes. |
+| `quanta.numpy.add` | Array Add | a + b, element by element. |
+| `quanta.numpy.subtract` | Array Subtract | a - b, element by element. |
+| `quanta.numpy.multiply` | Array Multiply | a * b, element by element. |
+| `quanta.numpy.divide` | Array Divide | a / b (true division), element by element; division by zero gives inf or nan unless errors is raise. |
+| `quanta.numpy.power` | Array Power | a ** b, element by element. |
+| `quanta.numpy.binary` | Elementwise Binary | Any elementwise operation of two arrays with broadcasting: arithmetic, maximum/minimum, arctan2, hypot, comparisons (boolean result) and logical operations. |
+| `quanta.numpy.function` | Elementwise Function | Applies a function to every element: abs, sqrt, exp, log, trigonometry (radians), rounding, sign, reciprocal, conjugate, real and imaginary parts, tests and angle conversions. |
+| `quanta.numpy.clip` | Clip | Limits every element to [minimum, maximum]. |
+| `quanta.numpy.matmul` | Matrix Multiply | Matrix product ``a @ b``. |
+| `quanta.numpy.dot` | Dot Product | ``numpy.dot``: the inner product of vectors, the matrix product of 2-D arrays, a sum product over the last axis of ``a`` and the second-to-last of ``b`` otherwise. |
+| `quanta.numpy.norm` | Norm | Vector or matrix norm (``numpy.linalg.norm``). |
+| `quanta.numpy.mean` | Array Mean | Arithmetic mean. |
+| `quanta.numpy.std` | Array Standard Deviation | Standard deviation (population by default; ddof 1 for the sample estimate). |
+| `quanta.numpy.min` | Array Minimum | Smallest element. |
+| `quanta.numpy.max` | Array Maximum | Largest element. |
+| `quanta.numpy.sum` | Array Sum | Sum of the elements (0 for an empty array). |
+| `quanta.numpy.fft` | FFT | Discrete Fourier transform along ``axis`` (complex result). |
+| `quanta.numpy.ifft` | Inverse FFT | Inverse discrete Fourier transform (complex result). |
+| `quanta.numpy.rfft` | Real FFT | Fourier transform of a real signal: the n // 2 + 1 non-negative frequency bins. |
+| `quanta.numpy.irfft` | Inverse Real FFT | Real signal from Real FFT bins. |
+| `quanta.numpy.fftfreq` | FFT Frequencies | The frequency of every bin of an FFT of length ``n`` at ``sample_rate`` (Hz when the rate is in Hz). |
+| `quanta.numpy.fftshift` | FFT Shift | Moves the zero-frequency bin to the centre (``inverse`` undoes it). |
+| `quanta.numpy.magnitude` | Magnitude | Absolute value of (complex) spectrum bins. |
+| `quanta.numpy.phase` | Phase | Angle of complex values (``numpy.angle``), in radians or degrees, optionally unwrapped along the last axis to remove 2*pi jumps. |
+| `quanta.numpy.window` | Window | Multiplies the last axis by a window function to reduce spectral leakage before an FFT. |
+| `quanta.numpy.to_list` | Array to List | Nested Python lists of Python numbers (``tolist``). |
+| `quanta.numpy.from_bytes` | Bytes to Array | Interprets bytes as an array of ``dtype`` without copying (``numpy.frombuffer``): a read-only view of the bytes. |
+| `quanta.numpy.to_bytes` | Array to Bytes | The raw element bytes (C order) in the chosen byte order; ``dtype`` converts first. |
+
+## quanta.process
+
+One-shot commands and persistent subprocesses with streamed stdout/stderr, stdin writes, status, wait and stop, plus environment variables. Direct argv invocation by default; shell mode is opt-in. Standard library only.
+
+Version 0.1.0; folder `extensions/quanta-process/`; [README](../extensions/quanta-process/README.md).
+
+- Python dependencies: none
+- Custom types: `quanta.process.handle`
+- Tested: Automated with Python subprocess fixtures on Windows. POSIX shells: covered by the same tests but not run on Linux or macOS in this milestone.
+
+| Node | Name | Summary |
+|---|---|---|
+| `quanta.process.execute` | Execute Command | Runs a program to completion and publishes its output, exit code and duration. |
+| `quanta.process.start` | Start Process | Starts a persistent subprocess and publishes its handle. |
+| `quanta.process.write` | Process Input | Writes a string or bytes to the process's stdin. |
+| `quanta.process.stdout` | Process Output | Streams the process's stdout: one emission per line, or per chunk as read. |
+| `quanta.process.stderr` | Process Error | Streams the process's stderr, like Process Output. |
+| `quanta.process.status` | Process Status | Whether the process is running, its pid, and its exit code (-1 while running). |
+| `quanta.process.wait` | Wait for Process | Waits until the process exits and publishes its exit code. |
+| `quanta.process.stop` | Stop Process | Stops the process: terminate (kill after ``timeout``) or kill. |
+| `quanta.process.env` | Environment Variable | Reads an environment variable of the QUANTA process. |
+
+## quanta.recording
+
+Data recording and replay: Recorder (any number of channels, timestamps, chunked JSON Lines storage with optional gzip, explicit start, stop and flush, record, byte and dropped counts), Replay (original timing, faster or slower playback, as fast as possible, single steps, external clock control, seeking, looping; deterministic virtual time), Recording Info, Recording Seek (random access by position) and Recording Export (CSV, JSON Lines, JSON). Values are stored through registered type serializers; nothing is pickled, so recordings from untrusted sources are safe to load.
+
+Version 0.1.0; folder `extensions/quanta-recording/`; [README](../extensions/quanta-recording/README.md).
+
+- Python dependencies: none
+- Custom types: none
+- Tested: Automated (no hardware involved).
+
+| Node | Name | Summary |
+|---|---|---|
+| `quanta.recording.recorder` | Recorder | Records every new value on its inputs, one channel per input, with its timestamp: the value's own time (virtual time in deterministic runs) or, with ``time = wall``, the wall clock when it arrived. |
+| `quanta.recording.replay` | Replay | Plays a recording back. |
+| `quanta.recording.info` | Recording Info | What a recording holds: channels with their types and record counts, duration, number of records, bytes, dropped and unserializable counts, status (``recording`` means it was not closed; chunks the manifest does not list yet are still found and counted). |
+| `quanta.recording.seek` | Recording Seek | Random access: the value of every channel at ``position`` (seconds since the recording's first record): the latest record at or before it (``match = previous``) or the closest one (``nearest``). |
+| `quanta.recording.export` | Recording Export | Exports a recording (or a time range and some channels of it) for other tools: ``csv`` (columns time, position, channel, sequence, value; non-scalar values as JSON), ``jsonl`` (one object per record) or ``json`` (one array). |
+
+## quanta.serial
+
+Serial ports through a persistent connection handle: list ports, open and configure (baud, framing, flow control, timeouts), read bytes or lines, a streaming receiver (chunks, delimited or fixed frames), write, flush, status and close. Includes simulated devices (sim://) for testing without hardware.
+
+Version 0.1.0; folder `extensions/quanta-serial/`; [README](../extensions/quanta-serial/README.md).
+
+- Python dependencies: `pyserial>=3.5`
+- Custom types: `quanta.serial.connection`
+- Tested: Automated with simulated ports (sim://echo, telemetry, lines) and pyserial loop://. Real ports: manual only.
+
+| Node | Name | Summary |
+|---|---|---|
+| `quanta.serial.list_ports` | List Serial Ports | Lists the serial ports the operating system reports, with USB identifiers when known. |
+| `quanta.serial.open` | Serial Open | Opens a serial port and keeps it open for the run. |
+| `quanta.serial.configure` | Serial Configure | Changes the settings of an open port. |
+| `quanta.serial.read` | Serial Read | Reads ``size`` bytes, waiting up to ``timeout`` (or the port's read timeout when ``timeout`` is -2). |
+| `quanta.serial.read_line` | Serial Read Line | Reads up to and including ``delimiter`` (escapes such as \n, \r\n, \x00 work) or ``max_size`` bytes, waiting up to the timeout. |
+| `quanta.serial.receive` | Serial Receive Stream | Receives continuously in the background and emits as data arrives (a streaming node). |
+| `quanta.serial.write` | Serial Write | Writes bytes, a string (encoded) or a list of byte values. |
+| `quanta.serial.flush` | Serial Flush | ``output`` waits until written data is sent; ``discard_input`` and ``discard_output`` drop buffered bytes. |
+| `quanta.serial.status` | Serial Status | Whether the connection is open, buffered byte counts, settings and modem lines. |
+| `quanta.serial.close` | Serial Close | Closes the port now. |
+
+## quanta.serialization
+
+JSON, CSV and MessagePack encoding and decoding of plain data (no arbitrary-object deserialization).
+
+Version 0.1.0; folder `extensions/quanta-serialization/`.
+
+- Python dependencies: `msgpack>=1.0,<2`
+- Custom types: none
+- Tested: Automated (no hardware involved).
+
+| Node | Name | Summary |
+|---|---|---|
+| `quanta.serialization.json_parse` | JSON Parse | Parses JSON text (a string, or UTF-8 bytes) into plain values. |
+| `quanta.serialization.json_serialize` | JSON Serialize | Serializes a plain value to JSON text. |
+| `quanta.serialization.csv_parse` | CSV Parse | Parses CSV text into rows. |
+| `quanta.serialization.csv_serialize` | CSV Serialize | Writes rows as CSV text. |
+| `quanta.serialization.msgpack_encode` | MessagePack Encode | Encodes a plain value as MessagePack bytes (strings as str, bytes as bin). |
+| `quanta.serialization.msgpack_decode` | MessagePack Decode | Decodes MessagePack bytes into plain values. |
+
+## quanta.sqlite
+
+SQLite databases through a shared connection handle: open, execute (with parameters or as a script), query to rows, insert, update, delete, and explicit transactions. Standard library only.
+
+Version 0.1.0; folder `extensions/quanta-sqlite/`; [README](../extensions/quanta-sqlite/README.md).
+
+- Python dependencies: none
+- Custom types: `quanta.sqlite.connection`
+- Tested: Automated (no hardware involved).
+
+| Node | Name | Summary |
+|---|---|---|
+| `quanta.sqlite.open` | Open Database | Opens (or creates) a database file, or ``:memory:``. |
+| `quanta.sqlite.close` | Close Database | Closes the connection now (rolling back an open transaction). |
+| `quanta.sqlite.execute` | Execute SQL | Runs one statement with optional parameters (a list for ``?`` placeholders, a dict for ``:name``), or, with ``script`` on, several statements separated by semicolons (no parameters). |
+| `quanta.sqlite.query` | Query | Runs a SELECT (or any statement returning rows) and outputs the rows as a list of dicts keyed by column name. |
+| `quanta.sqlite.insert` | Insert Rows | Inserts one row (a dict) or many (a list of dicts with the same keys). |
+| `quanta.sqlite.update` | Update Rows | Sets columns from ``values`` on the rows matching ``where`` (SQL with ``?`` placeholders bound from ``where_parameters``). |
+| `quanta.sqlite.delete` | Delete Rows | Deletes the rows matching ``where``. |
+| `quanta.sqlite.begin` | Begin Transaction | Starts a transaction. |
+| `quanta.sqlite.commit` | Commit | Commits the open transaction. |
+| `quanta.sqlite.rollback` | Rollback | Discards the open transaction. |
+
+## quanta.state
+
+Per-instance memory: registers, sample and hold, delays, counters, accumulators, queues, buffers, rate limiting and change, threshold and edge detection. Standard library only.
+
+Version 0.1.0; folder `extensions/quanta-state/`.
+
+- Python dependencies: none
+- Custom types: none
+- Tested: Automated (no hardware involved).
+
+| Node | Name | Summary |
+|---|---|---|
+| `quanta.state.register` | Register | Stores the latched ``value`` when ``write`` fires and publishes it. |
+| `quanta.state.sample_hold` | Sample and Hold | Sample and Hold: each ``@exec`` (or ``sample`` event) publishes the input's current value; between samples the output keeps the last one. Alias: `quanta.timing.sample`. |
+| `quanta.state.previous` | Previous Value | Previous Value: on each new input, publishes the input before it. |
+| `quanta.state.delay` | Delay | Clocked unit delay. Alias: `quanta.demo.delay`. |
+| `quanta.state.counter` | Counter | Publishes start, start + step, ... Alias: `quanta.demo.counter`. |
+| `quanta.state.accumulator` | Accumulator (Resettable) | Running sum of the input values, published after each one. |
+| `quanta.state.fifo` | FIFO Queue | First in, first out. |
+| `quanta.state.lifo` | LIFO Stack | Last in, first out. |
+| `quanta.state.rolling_buffer` | Rolling (Ring) Buffer | Rolling (ring) buffer: keeps the last ``capacity`` values, oldest first. |
+| `quanta.state.batch` | Batch Collector | Collects values into batches of ``size`` and publishes each full batch as a list, then starts an empty one (batches never overlap; nothing is dropped). |
+| `quanta.state.rate_limiter` | Rate Limiter | Passes at most one value per ``interval`` seconds; values arriving sooner are dropped and counted as ``dropped``. |
+| `quanta.state.change_detector` | Change Detector | Fires ``changed`` (payload: the new value) and publishes the value when it differs from the last published one. |
+| `quanta.state.threshold` | Threshold Detector | Compares a number with ``threshold`` using hysteresis: the state becomes high above threshold + hysteresis and low below threshold - hysteresis, so noise near the threshold does not chatter. |
+| `quanta.state.edge` | Edge Detector (Rising/Falling) | Rising and falling edge detector for a boolean: fires ``rising`` on false -> true and ``falling`` on true -> false. |
+
+## quanta.string
+
+Text processing nodes (format, split, join, search, regular expressions, encodings, URL quoting). Standard library only.
+
+Version 0.1.0; folder `extensions/quanta-string/`.
+
+- Python dependencies: none
+- Custom types: none
+- Tested: Automated (no hardware involved).
+
+| Node | Name | Summary |
+|---|---|---|
+| `quanta.string.constant` | String | Publishes the configured string. |
+| `quanta.string.concatenate` | Concatenate | Joins 'first', 'second' and, when connected, 'third', in that order, with 'separator' between consecutive parts. |
+| `quanta.string.format` | Format | Fills a template such as 'Hello {name}, total {total:.2f}' from the 'values' dictionary using Python str.format rules. |
+| `quanta.string.split` | Split | Splits 'text' at each occurrence of 'separator' (Python str.split). |
+| `quanta.string.join` | Join | Joins a list of strings with 'separator'. |
+| `quanta.string.replace` | Replace | Replaces occurrences of 'old' with 'new', left to right, non-overlapping. |
+| `quanta.string.slice` | Slice | Returns text[start:stop:step] with Python slicing rules: negative indices count from the end, out-of-range indices are clipped, and an empty start or stop means the respective end. |
+| `quanta.string.length` | Length | Number of Unicode code points in 'text' (Python len). |
+| `quanta.string.trim` | Trim | Removes characters from both ends, the start or the end (str.strip/lstrip/rstrip). |
+| `quanta.string.uppercase` | Uppercase | Unicode uppercase (str.upper). |
+| `quanta.string.lowercase` | Lowercase | Unicode lowercase (str.lower). |
+| `quanta.string.title_case` | Title Case | Python str.title: the first letter of every run of letters is uppercased and the rest lowercased, so "they're" becomes "They'Re". |
+| `quanta.string.contains` | Contains | True when 'substring' occurs in 'text'. |
+| `quanta.string.starts_with` | Starts With | True when 'text' begins with 'prefix'. |
+| `quanta.string.ends_with` | Ends With | True when 'text' ends with 'suffix'. |
+| `quanta.string.find` | Find | Index of the first (or, with 'from_end', the last) occurrence of 'substring' at or after 'start' (str.find/rfind). |
+| `quanta.string.regex_match` | Regex Match | Searches 'text' with a Python regular expression (re.search). |
+| `quanta.string.regex_replace` | Regex Replace | re.subn: replaces matches of 'pattern' with 'replacement', which may refer to groups as \1 or \g<name>. |
+| `quanta.string.encode` | Encode | str.encode: converts text to bytes with 'encoding' (any Python codec name). |
+| `quanta.string.decode` | Decode | bytes.decode: converts bytes to text with 'encoding'. |
+| `quanta.string.url_encode` | URL Encode | Percent-encodes text as UTF-8 (urllib.parse.quote). |
+| `quanta.string.url_decode` | URL Decode | Decodes %XX escapes as UTF-8 (urllib.parse.unquote, errors='strict' unless 'lenient'). |
+
+## quanta.time
+
+Time utilities: current timestamp (wall or activation time), monotonic time, date and time components, formatting and parsing with time zones, stopwatch (monotonic or virtual time), timer and wall-clock scheduled events. Works with the quanta.timing clocks: Virtual Clock (pause, resume, reset, single steps, explicit advancement, simulation rate), Step Clock (completion-driven) and Accelerated Clock.
+
+Version 0.1.0; folder `extensions/quanta-time/`; [README](../extensions/quanta-time/README.md).
+
+- Python dependencies: none
+- Requires extensions: `quanta.timing`
+- Custom types: none
+- Tested: Automated (no hardware involved).
+
+| Node | Name | Summary |
+|---|---|---|
+| `quanta.time.now` | Current Timestamp | The current wall-clock time (Unix seconds, UTC based) on each activation: at the start of the run, on ``@exec``, or whenever ``trigger`` receives a value. |
+| `quanta.time.monotonic` | Monotonic Time | Monotonic clock readings for measuring durations: ``seconds`` never jumps when the wall clock is adjusted (it has no meaning across reboots), ``perf`` is the highest-resolution counter, ``elapsed`` counts from this node's first activation in the run. |
+| `quanta.time.datetime` | DateTime | Calendar components of a timestamp in a time zone (year, month, day, hour, minute, second with fraction, weekday 0 = Monday, day of year, ISO week, UTC offset), or, with ``components`` connected, the timestamp of the given components (missing ones default to the start of the period: month 1, day 1, 00:00:00). |
+| `quanta.time.format` | DateTime Format | Formats a timestamp as text: ``iso`` (ISO 8601, ``Z`` for UTC), ``unix`` (seconds), ``unix_ms`` or a strftime pattern such as ``%Y-%m-%d %H:%M:%S`` in ``timezone``. |
+| `quanta.time.parse` | DateTime Parse | Parses text into a Unix timestamp: ``iso`` (ISO 8601, with ``Z`` or an offset), ``unix``, ``unix_ms`` or a strptime pattern. |
+| `quanta.time.stopwatch` | Stopwatch | Measures elapsed time between ``start`` and ``stop``, with ``lap`` splits. |
+| `quanta.time.timer` | Timer | Fires ``fired`` ``delay`` seconds after ``start`` (the payload may give another delay). |
+| `quanta.time.schedule` | Scheduled Event | Fires at wall-clock times: ``interval`` (every ``interval`` seconds; ``align`` puts the firings on multiples of the interval, e.g. |
+
+## quanta.timing
+
+Clocks and event coordination. Clocks: Virtual Clock (deterministic simulated time with pause, resume, reset, single steps, explicit advancement and a simulation rate), Step Clock (completion-driven advancement), Realtime Clock, Accelerated Clock (fast realtime ticks, optional acknowledgement) and Manual Trigger. Coordination: dividers, barriers, gates, counters. Ordinary extension: uses only the public SDK.
+
+Version 0.1.0; folder `extensions/quanta-timing/`.
+
+- Python dependencies: none
+- Custom types: none
+- Tested: Automated (no hardware involved).
+
+| Node | Name | Summary |
+|---|---|---|
+| `quanta.timing.virtual_clock` | Virtual Clock | Ticks in virtual (simulated) time, independent of the wall clock. |
+| `quanta.timing.realtime_clock` | Realtime Clock | Ticks on the wall clock at ``rate`` Hz. |
+| `quanta.timing.manual_trigger` | Manual Trigger | Fires ``fired`` each time it receives an event on @exec, e.g. |
+| `quanta.timing.step_clock` | Step Clock | A Virtual Clock that advances only when told to: the first tick is emitted at the start, then one tick per ``step`` event. |
+| `quanta.timing.accelerated_clock` | Accelerated Clock | Realtime ticks carrying accelerated virtual timestamps: tick ``index`` has virtual ``time`` ``start + index * interval`` and is emitted after ``index * interval / speed`` wall seconds. |
+| `quanta.timing.divider` | Clock Divider | Fires ``out`` on every n-th ``in`` event (a derived clock with its own tick index). |
+
+## quanta.usb
+
+Raw USB devices (pyusb with a libusb backend: discover, inspect descriptors, open and claim an interface, bulk/interrupt read and write, control transfers) and HID devices (hidapi: discover, open, read and write reports, feature reports). Both backends are optional; nodes explain what is missing. Never replaces operating-system drivers.
+
+Version 0.1.0; folder `extensions/quanta-usb/`; [README](../extensions/quanta-usb/README.md).
+
+- Python dependencies: none
+- Custom types: `quanta.usb.device`, `quanta.usb.hid_device`
+- Tested: Automated with simulated pyusb and hidapi backends. Real USB and HID devices (libusb, hidapi drivers): manual only.
+
+| Node | Name | Summary |
+|---|---|---|
+| `quanta.usb.discover` | USB Discover | Lists connected USB devices matching the filters. |
+| `quanta.usb.info` | USB Device Information | Identifiers plus configuration, interface and endpoint descriptors of an open device. |
+| `quanta.usb.open` | USB Open | Opens the matching device (``index`` picks among several), selects a configuration and claims ``interface``. |
+| `quanta.usb.read` | USB Read | Reads up to ``size`` bytes from an IN endpoint (0 = the interface's first bulk or interrupt IN endpoint). |
+| `quanta.usb.write` | USB Write | Writes bytes to an OUT endpoint (0 = the first bulk or interrupt OUT endpoint). |
+| `quanta.usb.control` | USB Control Transfer | A control transfer. |
+| `quanta.usb.close` | USB Close | Releases the interface and closes the device now (also done when the run ends). |
+| `quanta.usb.hid_discover` | HID Discover | Lists HID devices (one entry per HID interface or top-level collection). |
+| `quanta.usb.hid_open` | HID Open | Opens a HID device by ``path`` (from HID Discover) or by the filters (``index`` picks among several matches). |
+| `quanta.usb.hid_read` | HID Read | Reads one input report (up to ``size`` bytes), waiting up to ``timeout`` ms (0 = do not wait). |
+| `quanta.usb.hid_write` | HID Write | Sends an output report: ``report_id`` followed by the data. |
+| `quanta.usb.hid_feature_report` | HID Feature Report | Gets (``get``: reads ``size`` bytes including the report id) or sends (``send``: ``report_id`` then the data) a feature report. |
+| `quanta.usb.hid_close` | HID Close | Closes the HID device now (also done when the run ends). |
+
+## quanta.video
+
+Cameras and video files through OpenCV: discover cameras, open a camera as a resource, capture a live stream of timestamped frames or a single snapshot, read and write video files, convert and resize frames, encode JPEG or PNG and inspect frames. A background grabber with a bounded frame queue and explicit drop policies keeps capture from blocking the workflow. Includes simulated cameras (sim://) for testing without hardware. Images are NumPy arrays.
+
+Version 0.1.0; folder `extensions/quanta-video/`; [README](../extensions/quanta-video/README.md).
+
+- Python dependencies: `numpy>=1.24`, `opencv-python-headless>=4.8`
+- Requires extensions: `quanta.numpy`
+- Custom types: `quanta.video.frame`, `quanta.video.camera`
+- Tested: Automated with simulated cameras and video files written and read by OpenCV. Real cameras: manual only.
+
+| Node | Name | Summary |
+|---|---|---|
+| `quanta.video.cameras` | Camera List | Cameras OpenCV can open: probes indices 0 .. |
+| `quanta.video.camera_open` | Camera Open | Opens a camera, stream URL or simulated camera and returns its handle. |
+| `quanta.video.capture` | Camera Capture | Streams frames from a camera: each frame is emitted with its grab time, sequence, source frame index (gaps reveal drops) and ``dropped`` count. |
+| `quanta.video.snapshot` | Camera Snapshot | One frame from a camera: the latest grabbed frame, or with ``fresh`` the next one grabbed after this activation (waits up to ``timeout``). |
+| `quanta.video.camera_close` | Camera Close | Closes a camera or video source now. |
+| `quanta.video.file_read` | Video File Read | Streams the frames of a video file (any format OpenCV's FFmpeg build reads), from frame ``start``, at most ``max_frames``. |
+| `quanta.video.file_write` | Video File Write | Appends frames or images to a video file. |
+| `quanta.video.convert` | Frame Convert | Converts a frame or image: color space, size (``width`` or ``height`` 0 keeps the aspect ratio; both 0 keep the size), flip and crop (``crop`` is x, y, width, height in pixels of the source). |
+| `quanta.video.encode` | Frame Encode | Encodes a frame or image as JPEG or PNG bytes (for HTTP, MQTT, files or a dashboard). |
+| `quanta.video.decode` | Frame Decode | Decodes JPEG, PNG, BMP or other image bytes (or reads an image file) into a frame. |
+| `quanta.video.frame_info` | Frame Info | Size, channels, color, timing and source of a frame, or the counters of a video source (frames grabbed, dropped, read failures, queue fill). |
+
+## quanta.visualization
+
+Live and static visualization: Numerical Display, Text Display, Boolean Indicator, Gauge, Line Plot, Multi-channel Plot, Oscilloscope (auto, normal, single and free trigger), XY Plot, Scatter Plot, Spectrum Plot (FFT), Histogram, Heatmap (matrix and waterfall), Image Preview, Table and Candlestick Plot. Titles, axis labels, units, ranges, automatic scaling, linear and logarithmic axes, colors, channel names, bounded history and a display refresh rate independent of the data rate. Displays are declarative specs drawn by the editor and dashboard on the node and in an expanded view; long series are min/max downsampled and images are sent compressed. No backpressure on computation; headless runs keep only the latest display.
+
+Version 0.1.0; folder `extensions/quanta-visualization/`; [README](../extensions/quanta-visualization/README.md).
+
+- Python dependencies: `numpy>=1.24`
+- Custom types: none
+- Tested: Automated (no hardware involved).
+
+| Node | Name | Summary |
+|---|---|---|
+| `quanta.visualization.number` | Numerical Display | Shows the latest number large, with its unit, the minimum and maximum seen and a trend line of the recent history. |
+| `quanta.visualization.text` | Text Display | Shows values as text: the latest one and a scrolling list of the last ``history`` lines. |
+| `quanta.visualization.indicator` | Boolean Indicator | A lamp: on for true values (or numbers above ``threshold``), off otherwise. |
+| `quanta.visualization.gauge` | Gauge | A dial (or bar) between ``minimum`` and ``maximum`` with optional warning and alarm zones. |
+| `quanta.visualization.line` | Line Plot | A scrolling line plot of a number stream. |
+| `quanta.visualization.multi` | Multi-channel Plot | Several signals in one plot, overlaid or stacked: one channel per input (add inputs for more), and one per column of 2-D arrays and multichannel audio blocks. |
+| `quanta.visualization.scope` | Oscilloscope | A triggered view of a sample stream: a window of ``window`` samples aligned on the moment the signal crosses ``level`` (rising or falling edge). |
+| `quanta.visualization.xy` | XY Plot | y against x: pairs of numbers (or equal-length arrays) arriving on ``x`` and ``y``, kept for ``history`` points and joined by a line (a trajectory). |
+| `quanta.visualization.scatter` | Scatter Plot | Points (x, y) without connecting lines, kept for ``history`` points. |
+| `quanta.visualization.spectrum` | Spectrum Plot | The amplitude spectrum (FFT) of the latest ``size`` samples, computed only when the display refreshes. |
+| `quanta.visualization.histogram` | Histogram | The distribution of the last ``history`` values in ``bins`` bins. |
+| `quanta.visualization.heatmap` | Heatmap | A matrix as colors. |
+| `quanta.visualization.image` | Image Preview | The latest image: video frames, NumPy arrays (gray (h, w), RGB(A) (h, w, 3\|4), uint8 or floats) or image files. |
+| `quanta.visualization.table` | Table | Rows of values: dicts (one row, keys are columns), lists of dicts (several rows), lists (one row) or single values. |
+| `quanta.visualization.candles` | Candlestick Plot | Open, high, low and close per period: numbers are aggregated into candles of ``period`` values (by count) or ``period`` seconds of value time (by time); dicts with open, high, low and close (optional time, volume) are candles already. |

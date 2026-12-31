@@ -260,6 +260,9 @@ Per-extension environments would need out-of-process nodes and remain a possible
   definition. Inside a definition, `core.group_input` and `core.group_output` stand for the
   boundary. An empty `subgraphs` is dropped on save. Schema version stays at 1: older files
   load unchanged.
+* `ui.dashboard` holds the operator view: `{columns, row_height, items: [{id, node, kind, x, y,
+  w, h, parameter?, label?}]}` where `kind` is `display`, `control` or `parameter`. Like groups it never affects
+  validation or execution, so it was added without a schema version change.
 
 ### 6.1 Flattening
 
@@ -317,7 +320,12 @@ endpoint and `quanta run` refuse untrusted code unless the user approves it.
 ## 9. Deferred or limited
 
 * Result caching (`cacheable` is reserved), custom frontend components and a remote extension
-  catalog are not implemented.
+  catalog are not implemented. Visual nodes stay generic instead: a node sends
+  `ctx.show(kind, data, rate=)` and the editor draws a fixed set of display kinds; a control
+  declares a `widget` ClassVar the editor draws from a fixed set of widget kinds. The engine
+  coalesces displays to the latest per node and caps their rate (`RunOptions.display_max_rate`),
+  so a fast source cannot flood the socket. Details in [VISUALIZATION.md](VISUALIZATION.md).
+  The bundled extensions are listed in the [catalog](EXTENSIONS.md).
 * The Python Code node is not sandboxed; trust is consent only.
 * Composites are copied into workflows and are not updated automatically. There is no undo in
   the editor.

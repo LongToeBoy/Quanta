@@ -88,12 +88,17 @@ def register(api):
 
 In the editor, open **Extensions → Install**, point to the directory, and review the plan. Approve only code you trust. The [extension development reference](docs/EXTENSION_DEVELOPMENT.md) covers the full manifest, timing, custom types, dependency declarations, and tested examples.
 
+## Examples
+
+`workflows/` contains small demos and seven end-to-end examples that run on simulated devices, so no hardware is needed: hardware telemetry over serial (A), audio spectrum (B), web monitoring with alerts (C), a local web service (D), recording and analysis (E), an interactive dashboard (F) and a step-by-step historical simulation (G). The [user guide](docs/USER_GUIDE.md#bundled-examples) says what each one shows; `tests/test_integration_examples.py` runs them all.
+
 ## Documentation and contributing
 
 - [User guide](docs/USER_GUIDE.md): build, inspect, save and run workflows.
 - [Execution timing](docs/TIMING.md): triggers, clocks, ordering, feedback and cancellation.
 - [Visualization and dashboard](docs/VISUALIZATION.md): display kinds, controls, dashboard layout.
 - [Extension development](docs/EXTENSION_DEVELOPMENT.md): public Python SDK and distribution.
+- [Extension catalog](docs/EXTENSIONS.md): every bundled extension, its nodes, types, dependencies and what was tested.
 - [Architecture](docs/ARCHITECTURE.md): internal boundaries and design decisions.
 - [Contributing](CONTRIBUTING.md): setup, testing and pull requests.
 - [Security](SECURITY.md): local trust model and vulnerability reporting.
@@ -104,6 +109,8 @@ In the editor, open **Extensions → Install**, point to the directory, and revi
 - Extensions share the host's Python environment. Conflicting requirements can block installation. Changes to already imported packages or code may require restarting, and package changes are not rolled back if a later step fails.
 - System prerequisites are checked, not installed. Cancelling a synchronous thread cannot forcibly stop it. Deterministic scheduling does not make random code or external I/O reproducible.
 - Distributed execution, custom frontend extensions, and node result caching are not implemented.
+- Hardware nodes (serial, USB and HID, audio, cameras) were tested against simulated devices only; see the manual test steps in the [user guide](docs/USER_GUIDE.md#manual-tests-with-real-hardware).
+- Plots have no zoom or pan, and the dashboard is a single page per workflow.
 
 ## License
 

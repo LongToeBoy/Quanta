@@ -44,5 +44,9 @@
 - Editor: displays drawn on the node (canvas plots with hover read-out, gauges, lamps, heatmaps, images, tables) with an enlarged view, control widgets on the node, and a Dashboard view (pin displays, controls and runtime-mutable parameters; move and resize on a 12-column grid; failed nodes and recent errors) saved in the workflow under `ui.dashboard`.
 - Core: `ctx.show(kind, data, rate=...)` coalesces displays to the latest per node and sends at most `rate` per second (capped by `RunOptions.display_max_rate`, default 60), evaluates callable data lazily and flushes the last display at the end of the run; counter `display_coalesced`. `ctx.observed`, `RunResult.displays` (latest display per node, also headless) and the declarative `Node.widget`. The existing `show("text", ...)` behaviour is unchanged. See `docs/VISUALIZATION.md`.
 - Streaming performance checks on simulated devices (`tests/test_streaming_performance.py`) and buffer tables for audio and video in the timing guide.
+- Seven integration examples on simulated devices (`example-a` to `example-g`: serial telemetry, audio spectrum, web monitoring, local web service, recording and analysis, interactive dashboard, historical simulation), each run end to end by `tests/test_integration_examples.py`.
+- `docs/EXTENSIONS.md`: catalog of all bundled extensions, nodes, custom types, aliases, dependencies and what was tested. `SECURITY.md` gains a defaults table and details on code trust, recordings, USB, listeners and the installer.
+- Spectrum Plot `input = spectrum` plots a precomputed magnitude array; plots show complex values as their magnitude instead of dropping the imaginary part.
+- Fix: Serial Receive Stream no longer fails when a run is cancelled before it started.
 
 Python package/API version: `0.1.0a0` (PEP 440). Workflow schema stays at version `1`; the existing `0.1.0` extension compatibility baseline is unchanged.

@@ -49,6 +49,21 @@ Open these files from **Open workflow**:
 | `demo-feedback.json` | A Delay holds the previous result across four virtual ticks. Display logs `1.5`, `3.0`, `4.5`, then `6.0`. |
 | `example-http-price-feed.json` | A **Price Feed** subgraph: a String builds a URL, a realtime clock triggers an HTTP request, Python Code extracts `price`, and Display shows it. Point the URL at a server that returns JSON with a `price` field; otherwise each request is counted as a failure. The code must be trusted before it runs. |
 
+The `example-*` workflows below run on simulated devices, so they work without hardware. For
+the web examples, start the local test server first: `python tests/http_server.py 8000`.
+Workflows with Python Code need trust before they run.
+
+| Workflow | What to look for |
+| --- | --- |
+| `example-a-hardware-telemetry.json` | Serial Open on `sim://telemetry` receives `aa55`-framed packets, Struct Unpack decodes sequence, time and value, a line plot and rolling mean follow it, and every second the buffered window is POSTed to `/echo`. Put a real port name (`COM3`, `/dev/ttyUSB0`) in Serial Open to use a device. |
+| `example-b-signal-processing.json` | A 1 kHz synthetic microphone at 8 kHz goes through Hann window, FFT and Magnitude (dB); the spectrum shows its peak at 1000 Hz next to an oscilloscope. Clear the device to use the default microphone. |
+| `example-c-monitoring.json` | Each second a URL is fetched, Python Code checks the price against 103.5, and a Gate lets the notification POST through only for alerts. The indicator and table show each check. |
+| `example-d-web-service.json` | An HTTP Listener on `127.0.0.1:8080` with a Python handler: open `http://127.0.0.1:8080/hello?name=ada`, `/add?a=2&b=3` or `/stats`; unknown paths answer 404 and bad numbers 400. |
+| `example-e-record.json` | A virtual clock produces a 10-second signal and Recorder writes it to `recordings/example-sensor`. Run this before the next two. |
+| `example-e-analysis.json` | Replays that recording as fast as possible: rolling mean, threshold crossings with hysteresis, an event counter, a multi-channel plot and a histogram. The result is the same on every run. |
+| `example-f-interactive.json` | Open **Dashboard**: frequency and amplitude sliders, an on/off toggle and the clock rate change a live sine wave, gauge and lamp while it runs. |
+| `example-g-historical-simulation.json` | A Step Clock replays the recording one step at a time; each step is integrated and recorded to `recordings/example-simulation`, and the recorder's completion steps the clock again. |
+
 ## Python Code node
 
 **Python Code** (Programming category) runs your own function on every activation. Its code
@@ -124,6 +139,30 @@ itself is rejected.
 4. Disable an extension to remove its registrations without removing packages. QUANTA checks dependents before disabling or uninstalling. The **Packages** tab separately offers manager-installed packages it does not find in another installed extension's requirements. Review the plan before removal. **Export lock file** records versions and sources for inspection and reproduction; it is not an automatic restore command.
 
 Installed files and lock metadata are stored in `.quanta/`. Use a dedicated Python environment. Read the [security policy](../SECURITY.md) before installing extensions or sharing files.
+
+## Manual tests with real hardware
+
+The hardware extensions were tested against simulated devices only. To check a real device,
+run the matching example after changing one parameter, and compare with these expectations:
+
+1. **Serial.** Connect a board that sends 14-byte frames `aa 55 <u32 sequence> <f32 time> <f32
+   value>` (little endian), or adapt Receive Stream's `frame_size` and `header` and Struct
+   Unpack's `format` to your protocol. Set Serial Open's `port` (Serial List shows the names)
+   and `baudrate` in `example-a`. Expect `sequence` to rise by one per frame and the
+   `resync_bytes` counter to stay at 0; unplug the cable and Receive Stream should end or fail
+   instead of hanging.
+2. **USB and HID.** Install `pyusb` (with a libusb backend) or `hidapi`. USB Discover and HID
+   Discover should list the device with vendor and product ids; open it by those ids and read
+   one report. On Linux, access needs udev rules; QUANTA never detaches drivers unless you set
+   `detach_kernel_driver`.
+3. **Audio.** In `example-b`, clear Microphone Input's `device` (default microphone) and set
+   `sample_rate` to a rate the device supports (often 48000). Whistle or play a tone: the
+   spectrum peak should follow it, and `dropped_blocks` should stay at 0. Speaker Output can
+   play the same blocks back.
+4. **Camera.** Camera List shows the devices; Camera Open with the first one and Camera Capture into an
+   Image Preview should show live frames; watch `dropped_frames` at the chosen resolution.
+
+Report the device, operating system and any counter that is not 0 together with the workflow.
 
 ## Run without the editor
 

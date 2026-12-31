@@ -1,0 +1,472 @@
+{
+  "format": "quanta.workflow",
+  "schema_version": 1,
+  "id": "example-f-interactive",
+  "name": "Example F: interactive application",
+  "description": "Two sliders (frequency, amplitude) and a toggle drive y = amplitude * sin(2 pi f t), computed at 30 Hz from the clock time; when the toggle is off, Select outputs 0. Open the Dashboard view: the controls, the live plot, a gauge and a lamp are laid out there (stored in ui.dashboard), and the clock rate can be changed while running. Moving a slider during a run reaches the running workflow at once.",
+  "settings": {
+    "timing": {
+      "mode": "realtime"
+    }
+  },
+  "requirements": {
+    "extensions": {
+      "quanta.controls": "0.1.0",
+      "quanta.timing": "0.1.0",
+      "quanta.math": "0.1.0",
+      "quanta.logic": "0.1.0",
+      "quanta.visualization": "0.1.0"
+    }
+  },
+  "nodes": [
+    {
+      "id": "frequency",
+      "type": "quanta.controls.slider",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "label": "Frequency",
+        "value": 0.5,
+        "minimum": 0.1,
+        "maximum": 5.0,
+        "step": 0.1,
+        "unit": "Hz"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "amplitude",
+      "type": "quanta.controls.slider",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 0.0,
+        "y": 150.0
+      },
+      "parameters": {
+        "label": "Amplitude",
+        "value": 1.0,
+        "minimum": 0.0,
+        "maximum": 2.0,
+        "step": 0.05
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "enabled",
+      "type": "quanta.controls.toggle",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 0.0,
+        "y": 300.0
+      },
+      "parameters": {
+        "label": "Output",
+        "value": true
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "clock",
+      "type": "quanta.timing.realtime_clock",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 0.0,
+        "y": -150.0
+      },
+      "parameters": {
+        "rate": 30.0,
+        "count": 0
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "tau",
+      "type": "quanta.math.constant",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 270.0,
+        "y": -150.0
+      },
+      "parameters": {
+        "name": "tau"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "cycles",
+      "type": "quanta.math.multiply",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 270.0,
+        "y": 0.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {
+        "auto": "any_new"
+      }
+    },
+    {
+      "id": "angle",
+      "type": "quanta.math.multiply",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 540.0,
+        "y": 0.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {
+        "auto": "any_new"
+      }
+    },
+    {
+      "id": "sine",
+      "type": "quanta.math.sin",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 810.0,
+        "y": 0.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "scaled",
+      "type": "quanta.math.multiply",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1080.0,
+        "y": 0.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {
+        "auto": "any_new"
+      }
+    },
+    {
+      "id": "zero",
+      "type": "quanta.math.float_constant",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1080.0,
+        "y": 300.0
+      },
+      "parameters": {
+        "value": 0.0
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "output",
+      "type": "quanta.logic.select",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1350.0,
+        "y": 150.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "plot",
+      "type": "quanta.visualization.line",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1620.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "title": "Signal",
+        "history": 300,
+        "y_min": -2.0,
+        "y_max": 2.0,
+        "auto_scale": false
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "gauge",
+      "type": "quanta.visualization.gauge",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1620.0,
+        "y": 150.0
+      },
+      "parameters": {
+        "title": "Level",
+        "minimum": -2.0,
+        "maximum": 2.0,
+        "warning": 1.5,
+        "alarm": 1.9
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "lamp",
+      "type": "quanta.visualization.indicator",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1620.0,
+        "y": 300.0
+      },
+      "parameters": {
+        "title": "Output on"
+      },
+      "disabled": false,
+      "timing": {}
+    }
+  ],
+  "connections": [
+    {
+      "id": "c1",
+      "source": {
+        "node": "clock",
+        "port": "time"
+      },
+      "target": {
+        "node": "cycles",
+        "port": "a"
+      }
+    },
+    {
+      "id": "c2",
+      "source": {
+        "node": "frequency",
+        "port": "value"
+      },
+      "target": {
+        "node": "cycles",
+        "port": "b"
+      }
+    },
+    {
+      "id": "c3",
+      "source": {
+        "node": "cycles",
+        "port": "result"
+      },
+      "target": {
+        "node": "angle",
+        "port": "a"
+      }
+    },
+    {
+      "id": "c4",
+      "source": {
+        "node": "tau",
+        "port": "value"
+      },
+      "target": {
+        "node": "angle",
+        "port": "b"
+      }
+    },
+    {
+      "id": "c5",
+      "source": {
+        "node": "angle",
+        "port": "result"
+      },
+      "target": {
+        "node": "sine",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c6",
+      "source": {
+        "node": "sine",
+        "port": "result"
+      },
+      "target": {
+        "node": "scaled",
+        "port": "a"
+      }
+    },
+    {
+      "id": "c7",
+      "source": {
+        "node": "amplitude",
+        "port": "value"
+      },
+      "target": {
+        "node": "scaled",
+        "port": "b"
+      }
+    },
+    {
+      "id": "c8",
+      "source": {
+        "node": "enabled",
+        "port": "value"
+      },
+      "target": {
+        "node": "output",
+        "port": "condition"
+      }
+    },
+    {
+      "id": "c9",
+      "source": {
+        "node": "scaled",
+        "port": "result"
+      },
+      "target": {
+        "node": "output",
+        "port": "if_true"
+      }
+    },
+    {
+      "id": "c10",
+      "source": {
+        "node": "zero",
+        "port": "value"
+      },
+      "target": {
+        "node": "output",
+        "port": "if_false"
+      }
+    },
+    {
+      "id": "c11",
+      "source": {
+        "node": "output",
+        "port": "value"
+      },
+      "target": {
+        "node": "plot",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c12",
+      "source": {
+        "node": "output",
+        "port": "value"
+      },
+      "target": {
+        "node": "gauge",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c13",
+      "source": {
+        "node": "enabled",
+        "port": "value"
+      },
+      "target": {
+        "node": "lamp",
+        "port": "value"
+      }
+    }
+  ],
+  "ui": {
+    "dashboard": {
+      "columns": 12,
+      "row_height": 56,
+      "items": [
+        {
+          "id": "d1",
+          "node": "frequency",
+          "kind": "control",
+          "label": "Frequency",
+          "x": 0,
+          "y": 0,
+          "w": 3,
+          "h": 2
+        },
+        {
+          "id": "d2",
+          "node": "amplitude",
+          "kind": "control",
+          "label": "Amplitude",
+          "x": 0,
+          "y": 2,
+          "w": 3,
+          "h": 2
+        },
+        {
+          "id": "d3",
+          "node": "enabled",
+          "kind": "control",
+          "label": "Output",
+          "x": 0,
+          "y": 4,
+          "w": 3,
+          "h": 2
+        },
+        {
+          "id": "d4",
+          "node": "plot",
+          "kind": "display",
+          "label": "Signal",
+          "x": 3,
+          "y": 0,
+          "w": 9,
+          "h": 5
+        },
+        {
+          "id": "d5",
+          "node": "gauge",
+          "kind": "display",
+          "label": "Level",
+          "x": 3,
+          "y": 5,
+          "w": 3,
+          "h": 3
+        },
+        {
+          "id": "d6",
+          "node": "lamp",
+          "kind": "display",
+          "label": "Output on",
+          "x": 6,
+          "y": 5,
+          "w": 3,
+          "h": 3
+        },
+        {
+          "id": "d7",
+          "node": "clock",
+          "kind": "parameter",
+          "parameter": "rate",
+          "label": "Update rate (Hz)",
+          "x": 9,
+          "y": 5,
+          "w": 3,
+          "h": 2
+        }
+      ]
+    }
+  }
+}

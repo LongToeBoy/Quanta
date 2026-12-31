@@ -1,0 +1,317 @@
+{
+  "format": "quanta.workflow",
+  "schema_version": 1,
+  "id": "example-g-historical-simulation",
+  "name": "Example G: historical simulation",
+  "description": "Replays recordings/example-sensor (record it with Example E1 first) under a Step Clock. Each tick advances playback by tick_seconds (0.25 s, the recorded spacing); the Recorder's completion steps the clock, so the next record is played only after the previous one has been integrated, recorded and drawn (completion-driven advancement). An accumulator integrates the signal (sum of value x 0.25 s) and the result is recorded to recordings/example-simulation. Because every source is virtual the run is deterministic: it gives the same integral every time, however slow the processing is. An Accelerated Clock would instead pace virtual time against the wall clock without waiting for downstream work (a realtime run), so slow processing would make it skip or bunch ticks.",
+  "settings": {},
+  "requirements": {
+    "extensions": {
+      "quanta.timing": "0.1.0",
+      "quanta.recording": "0.1.0",
+      "quanta.math": "0.1.0",
+      "quanta.state": "0.1.0",
+      "quanta.visualization": "0.1.0"
+    }
+  },
+  "nodes": [
+    {
+      "id": "clock",
+      "type": "quanta.timing.step_clock",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "mode": "step",
+        "interval": 0.25,
+        "count": 0,
+        "start": 0.0
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "replay",
+      "type": "quanta.recording.replay",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 270.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "path": "recordings/example-sensor",
+        "channels": "signal",
+        "mode": "step",
+        "autostart": false,
+        "tick_seconds": 0.25
+      },
+      "disabled": false,
+      "timing": {},
+      "interface": [
+        {
+          "id": "out_signal",
+          "name": "signal",
+          "kind": "data",
+          "direction": "out",
+          "type": "core.float"
+        }
+      ]
+    },
+    {
+      "id": "dt",
+      "type": "quanta.math.float_constant",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 270.0,
+        "y": 150.0
+      },
+      "parameters": {
+        "value": 0.25
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "area",
+      "type": "quanta.math.multiply",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 540.0,
+        "y": 0.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {
+        "auto": "any_new"
+      }
+    },
+    {
+      "id": "integral",
+      "type": "quanta.state.accumulator",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 810.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "initial": 0.0
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "recorder",
+      "type": "quanta.recording.recorder",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1080.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "path": "recordings/example-simulation",
+        "existing": "overwrite",
+        "metadata": {
+          "source": "example-g-historical-simulation"
+        }
+      },
+      "disabled": false,
+      "timing": {},
+      "interface": [
+        {
+          "id": "in_signal",
+          "name": "signal",
+          "kind": "data",
+          "direction": "in",
+          "type": "core.float"
+        },
+        {
+          "id": "in_integral",
+          "name": "integral",
+          "kind": "data",
+          "direction": "in",
+          "type": "core.float"
+        }
+      ]
+    },
+    {
+      "id": "plot",
+      "type": "quanta.visualization.multi",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1080.0,
+        "y": 195.0
+      },
+      "parameters": {
+        "title": "Signal and integral",
+        "history": 200
+      },
+      "disabled": false,
+      "timing": {},
+      "interface": [
+        {
+          "id": "in_signal",
+          "name": "signal",
+          "kind": "data",
+          "direction": "in",
+          "type": "core.any"
+        },
+        {
+          "id": "in_integral",
+          "name": "integral",
+          "kind": "data",
+          "direction": "in",
+          "type": "core.any"
+        }
+      ]
+    },
+    {
+      "id": "total",
+      "type": "quanta.visualization.number",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1080.0,
+        "y": 390.0
+      },
+      "parameters": {
+        "title": "Integral",
+        "decimals": 4
+      },
+      "disabled": false,
+      "timing": {}
+    }
+  ],
+  "connections": [
+    {
+      "id": "c1",
+      "source": {
+        "node": "clock",
+        "port": "tick"
+      },
+      "target": {
+        "node": "replay",
+        "port": "tick"
+      }
+    },
+    {
+      "id": "c2",
+      "source": {
+        "node": "replay",
+        "port": "signal"
+      },
+      "target": {
+        "node": "area",
+        "port": "a"
+      }
+    },
+    {
+      "id": "c3",
+      "source": {
+        "node": "dt",
+        "port": "value"
+      },
+      "target": {
+        "node": "area",
+        "port": "b"
+      }
+    },
+    {
+      "id": "c4",
+      "source": {
+        "node": "area",
+        "port": "result"
+      },
+      "target": {
+        "node": "integral",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c5",
+      "source": {
+        "node": "replay",
+        "port": "signal"
+      },
+      "target": {
+        "node": "recorder",
+        "port": "signal"
+      }
+    },
+    {
+      "id": "c6",
+      "source": {
+        "node": "integral",
+        "port": "total"
+      },
+      "target": {
+        "node": "recorder",
+        "port": "integral"
+      }
+    },
+    {
+      "id": "c7",
+      "source": {
+        "node": "replay",
+        "port": "signal"
+      },
+      "target": {
+        "node": "plot",
+        "port": "signal"
+      }
+    },
+    {
+      "id": "c8",
+      "source": {
+        "node": "integral",
+        "port": "total"
+      },
+      "target": {
+        "node": "plot",
+        "port": "integral"
+      }
+    },
+    {
+      "id": "c9",
+      "source": {
+        "node": "integral",
+        "port": "total"
+      },
+      "target": {
+        "node": "total",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c10",
+      "source": {
+        "node": "recorder",
+        "port": "@done"
+      },
+      "target": {
+        "node": "clock",
+        "port": "step"
+      }
+    },
+    {
+      "id": "c11",
+      "source": {
+        "node": "replay",
+        "port": "end"
+      },
+      "target": {
+        "node": "recorder",
+        "port": "stop"
+      }
+    }
+  ],
+  "ui": {}
+}

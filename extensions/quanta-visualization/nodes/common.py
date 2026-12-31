@@ -66,7 +66,8 @@ def scalar(v: Any) -> float | None:
 
 def samples(v: Any) -> np.ndarray | None:
     """``v`` as a float array of shape (n,) or (n, channels). Audio blocks give their samples;
-    numbers give one sample. None when ``v`` holds no numbers."""
+    numbers give one sample; complex values give their magnitude. None when ``v`` holds no
+    numbers."""
     if v is None:
         return None
     s = getattr(v, "samples", None)  # an audio block, without importing quanta-audio
@@ -75,7 +76,8 @@ def samples(v: Any) -> np.ndarray | None:
     if isinstance(v, (bool, int, float, np.number, np.bool_)):
         return np.array([float(v)])
     try:
-        a = np.asarray(v, dtype=float)
+        a = np.asarray(v)
+        a = np.abs(a).astype(float) if np.iscomplexobj(a) else a.astype(float)
     except (TypeError, ValueError):
         return None
     if a.ndim == 0:

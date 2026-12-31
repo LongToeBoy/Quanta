@@ -1,0 +1,249 @@
+{
+  "format": "quanta.workflow",
+  "schema_version": 1,
+  "id": "example-d-web-service",
+  "name": "Example D: visually programmed web service",
+  "description": "HTTP Listener accepts requests on 127.0.0.1:8080; Python Code routes them (GET /hello?name=..., POST /add with {\"a\": 1, \"b\": 2}, GET /stats) and HTTP Response answers each on its own connection, because the request handle is passed through with the result. Requests that arrive together wait in the handler's queue (busy = queue) and are answered in turn. Try: curl \"http://127.0.0.1:8080/hello?name=ada\". Python Code needs code trust; the listener binds to localhost only.",
+  "settings": {
+    "timing": {
+      "mode": "realtime"
+    }
+  },
+  "requirements": {
+    "extensions": {
+      "quanta.network": "0.1.0",
+      "quanta.code": "0.1.0",
+      "quanta.visualization": "0.1.0"
+    }
+  },
+  "nodes": [
+    {
+      "id": "http",
+      "type": "quanta.network.http_listener",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "host": "127.0.0.1",
+        "port": 8080,
+        "timeout": 10.0
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "handler",
+      "type": "quanta.code.python",
+      "version": "0.1.0",
+      "title": null,
+      "position": {
+        "x": 270.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "code": "def process(ctx, state, *, request, method, path, query, json):\n    \"\"\"One activation per request. The request handle travels with the answer, so requests\n    that arrive together (queued by busy = queue) are each answered on their own connection.\"\"\"\n    state[\"served\"] = state.get(\"served\", 0) + 1\n    if path == \"/hello\":\n        body, status = {\"message\": f\"hello {query.get('name', 'world')}\"}, 200\n    elif path == \"/add\" and method == \"POST\":\n        try:\n            body, status = {\"sum\": float(json[\"a\"]) + float(json[\"b\"])}, 200\n        except (TypeError, KeyError, ValueError):\n            body, status = {\"error\": \"expected JSON {\\\"a\\\": number, \\\"b\\\": number}\"}, 400\n    elif path == \"/stats\":\n        body, status = {\"served\": state[\"served\"]}, 200\n    else:\n        body, status = {\"error\": f\"no route {method} {path}\"}, 404\n    log = {\"method\": method, \"path\": path, \"status\": status}\n    return {\"request\": request, \"body\": body, \"status\": status, \"log\": log}\n"
+      },
+      "disabled": false,
+      "timing": {},
+      "interface": [
+        {
+          "id": "in_request",
+          "name": "request",
+          "kind": "data",
+          "direction": "in",
+          "type": "quanta.network.http_request"
+        },
+        {
+          "id": "in_method",
+          "name": "method",
+          "kind": "data",
+          "direction": "in",
+          "type": "core.string"
+        },
+        {
+          "id": "in_path",
+          "name": "path",
+          "kind": "data",
+          "direction": "in",
+          "type": "core.string"
+        },
+        {
+          "id": "in_query",
+          "name": "query",
+          "kind": "data",
+          "direction": "in",
+          "type": "core.dict"
+        },
+        {
+          "id": "in_json",
+          "name": "json",
+          "kind": "data",
+          "direction": "in",
+          "type": "core.any"
+        },
+        {
+          "id": "out_request",
+          "name": "request",
+          "kind": "data",
+          "direction": "out",
+          "type": "quanta.network.http_request"
+        },
+        {
+          "id": "out_body",
+          "name": "body",
+          "kind": "data",
+          "direction": "out",
+          "type": "core.any"
+        },
+        {
+          "id": "out_status",
+          "name": "status",
+          "kind": "data",
+          "direction": "out",
+          "type": "core.int"
+        },
+        {
+          "id": "out_log",
+          "name": "log",
+          "kind": "data",
+          "direction": "out",
+          "type": "core.dict"
+        }
+      ]
+    },
+    {
+      "id": "respond",
+      "type": "quanta.network.http_response",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 540.0,
+        "y": 0.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "log",
+      "type": "quanta.visualization.table",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 540.0,
+        "y": 195.0
+      },
+      "parameters": {
+        "title": "Requests",
+        "history": 50
+      },
+      "disabled": false,
+      "timing": {}
+    }
+  ],
+  "connections": [
+    {
+      "id": "c1",
+      "source": {
+        "node": "http",
+        "port": "request"
+      },
+      "target": {
+        "node": "handler",
+        "port": "request"
+      }
+    },
+    {
+      "id": "c2",
+      "source": {
+        "node": "http",
+        "port": "method"
+      },
+      "target": {
+        "node": "handler",
+        "port": "method"
+      }
+    },
+    {
+      "id": "c3",
+      "source": {
+        "node": "http",
+        "port": "path"
+      },
+      "target": {
+        "node": "handler",
+        "port": "path"
+      }
+    },
+    {
+      "id": "c4",
+      "source": {
+        "node": "http",
+        "port": "query"
+      },
+      "target": {
+        "node": "handler",
+        "port": "query"
+      }
+    },
+    {
+      "id": "c5",
+      "source": {
+        "node": "http",
+        "port": "json"
+      },
+      "target": {
+        "node": "handler",
+        "port": "json"
+      }
+    },
+    {
+      "id": "c6",
+      "source": {
+        "node": "handler",
+        "port": "request"
+      },
+      "target": {
+        "node": "respond",
+        "port": "request"
+      }
+    },
+    {
+      "id": "c7",
+      "source": {
+        "node": "handler",
+        "port": "body"
+      },
+      "target": {
+        "node": "respond",
+        "port": "body"
+      }
+    },
+    {
+      "id": "c8",
+      "source": {
+        "node": "handler",
+        "port": "status"
+      },
+      "target": {
+        "node": "respond",
+        "port": "status"
+      }
+    },
+    {
+      "id": "c9",
+      "source": {
+        "node": "handler",
+        "port": "log"
+      },
+      "target": {
+        "node": "log",
+        "port": "value"
+      }
+    }
+  ],
+  "ui": {}
+}

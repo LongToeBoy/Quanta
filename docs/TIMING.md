@@ -379,3 +379,16 @@ fails when these regress: a microphone at 48 kHz with 128-frame blocks (375 bloc
 delivers 200 blocks without a drop; 640 x 480 camera frames at 120 fps fan out to two
 consumers as the same array object (no copies, no drops); a 32 MB array goes through Reshape,
 Transpose and Slice and still shares memory with the source.
+
+**Displays never slow a run.** Display nodes call `ctx.show(...)`, which only replaces the
+latest value for that node; the engine sends at most `rate` updates per second (capped by
+`RunOptions.display_max_rate`) and drops the intermediate ones. A 1 kHz source drawn on a plot
+costs one dictionary write per sample.
+
+**Examples.** `workflows/example-g-historical-simulation.json` drives a replay one step at a
+time: the step clock emits a tick, the replay emits the next record, and the recorder's `@done`
+steps the clock again, so the simulation is completion-driven and runs as fast as the graph
+finishes (validation warns about the `event_cycle`, which is intended). Set the clock to an
+interval instead to pace it in accelerated or real time. `example-e-record` and
+`example-e-analysis` show a recording made with a virtual clock and replayed with
+`speed = 0` (as fast as possible) giving identical results on every run.

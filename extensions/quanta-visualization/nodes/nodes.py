@@ -504,12 +504,16 @@ WINDOWS = {"hann": np.hanning, "hamming": np.hamming, "blackman": np.blackman, "
 
 class SpectrumPlot(VizNode):
     """The amplitude spectrum (FFT) of the latest ``size`` samples, computed only when the display
-    refreshes. Optional averaging across refreshes smooths noise."""
+    refreshes. Optional averaging across refreshes smooths noise. With ``input = spectrum`` the
+    value is an already computed one-sided spectrum (for example from NumPy FFT and Magnitude),
+    shown as it is over 0 to ``sample_rate / 2``."""
     identifier = "quanta.visualization.spectrum"
     display_name = "Spectrum Plot"
     kind = "plot"
-    inputs = {"value": Input("core.any", "samples: arrays or audio blocks")}
+    inputs = {"value": Input("core.any", "samples: arrays or audio blocks (or a spectrum, see input)")}
     parameters = {**plot_params(1, x_label="frequency", y_label="magnitude"),
+                  "input": Parameter("choice", default="samples", choices=("samples", "spectrum"),
+                                     description="samples: compute the FFT; spectrum: value is a magnitude array"),
                   "size": Parameter("int", default=1024, minimum=8, maximum=1 << 20, description="FFT length"),
                   "sample_rate": Parameter("float", default=0.0, minimum=0.0, unit="Hz",
                                            description="0: from audio blocks, else 1 (x in cycles/sample)"),
@@ -526,6 +530,7 @@ class SpectrumPlot(VizNode):
         self.ring = Ring(self.parameters["size"])
         self.rate = 1.0
         self.avg: np.ndarray | None = None
+        self.given: np.ndarray | None = None
 
     def take(self, inputs, ctx) -> None:
         if not self.fresh(ctx, "value"):
@@ -537,11 +542,17 @@ class SpectrumPlot(VizNode):
         a = a.reshape(len(a), -1)
         self.received += 1
         self.rate = sample_rate(v, self.parameters["sample_rate"])
-        self.ring.append(a[:, min(self.parameters["channel"], a.shape[1] - 1)])
+        column = a[:, min(self.parameters["channel"], a.shape[1] - 1)]
+        if self.parameters["input"] == "spectrum":
+            self.given = column.copy()
+        else:
+            self.ring.append(column)
 
     def build(self) -> dict:
         p = self.parameters
         x, y = _axes(p)
+        if p["input"] == "spectrum":
+            return self._given(p, x, y)
         if not y["unit"]:
             y["unit"] = "dB" if p["scale"] == "db" else ""
         seg = self.ring.values()[:, 0]
@@ -562,6 +573,20 @@ class SpectrumPlot(VizNode):
         fx = freq
         if p["x_log"]:
             fx, out = freq[1:], out[1:]
+        xd, yd, removed = decimate(fx, out, p["max_points"])
+        self.note_decimated(removed)
+        return {"x": x, "y": y, "series": [{"name": "spectrum", "color": p["color"] or colors(p, 1)[0],
+                                            "mode": "line", "x": compact(xd), "y": compact(yd)}],
+                "peak": {"x": finite(freq[peak]), "y": finite(mag[peak])}}
+
+    def _given(self, p, x, y) -> dict:
+        mag = self.given
+        if mag is None or len(mag) < 2:
+            return {"x": x, "y": y, "series": []}
+        freq = np.linspace(0.0, self.rate / 2.0, len(mag))
+        ok = np.isfinite(mag)
+        peak = int(np.argmax(np.where(ok[1:], mag[1:], -np.inf)) + 1)
+        fx, out = (freq[1:], mag[1:]) if p["x_log"] else (freq, mag)
         xd, yd, removed = decimate(fx, out, p["max_points"])
         self.note_decimated(removed)
         return {"x": x, "y": y, "series": [{"name": "spectrum", "color": p["color"] or colors(p, 1)[0],

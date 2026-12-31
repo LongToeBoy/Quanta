@@ -1,0 +1,325 @@
+{
+  "format": "quanta.workflow",
+  "schema_version": 1,
+  "id": "example-e-record",
+  "name": "Example E1: record an experiment",
+  "description": "A deterministic data source (a Virtual Clock every 0.25 s and the signal sin(pi t) + 0.3 sin(5 pi t)) is written by Recorder to recordings/example-sensor (relative to the working directory or settings.files.base_directory), with channels time and signal. The clock's completion stops the recorder. Run this once, then Example E2 or G to analyse the recording.",
+  "settings": {},
+  "requirements": {
+    "extensions": {
+      "quanta.timing": "0.1.0",
+      "quanta.math": "0.1.0",
+      "quanta.recording": "0.1.0",
+      "quanta.visualization": "0.1.0"
+    }
+  },
+  "nodes": [
+    {
+      "id": "clock",
+      "type": "quanta.timing.virtual_clock",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "count": 41,
+        "interval": 0.25
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "w1",
+      "type": "quanta.math.map_range",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 270.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "in_low": 0.0,
+        "in_high": 1.0,
+        "out_low": 0.0,
+        "out_high": 3.141592653589793
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "w5",
+      "type": "quanta.math.map_range",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 270.0,
+        "y": 150.0
+      },
+      "parameters": {
+        "in_low": 0.0,
+        "in_high": 1.0,
+        "out_low": 0.0,
+        "out_high": 15.707963267948966
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "s1",
+      "type": "quanta.math.sin",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 540.0,
+        "y": 0.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "s5",
+      "type": "quanta.math.sin",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 540.0,
+        "y": 150.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "k",
+      "type": "quanta.math.float_constant",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 540.0,
+        "y": 300.0
+      },
+      "parameters": {
+        "value": 0.3
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "small",
+      "type": "quanta.math.multiply",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 810.0,
+        "y": 150.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {
+        "auto": "any_new"
+      }
+    },
+    {
+      "id": "signal",
+      "type": "quanta.math.add",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1080.0,
+        "y": 0.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "recorder",
+      "type": "quanta.recording.recorder",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1350.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "path": "recordings/example-sensor",
+        "existing": "overwrite",
+        "metadata": {
+          "source": "example-e-record"
+        }
+      },
+      "disabled": false,
+      "timing": {},
+      "interface": [
+        {
+          "id": "in_time",
+          "name": "time",
+          "kind": "data",
+          "direction": "in",
+          "type": "core.float"
+        },
+        {
+          "id": "in_signal",
+          "name": "signal",
+          "kind": "data",
+          "direction": "in",
+          "type": "core.float"
+        }
+      ]
+    },
+    {
+      "id": "plot",
+      "type": "quanta.visualization.line",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1350.0,
+        "y": 195.0
+      },
+      "parameters": {
+        "title": "Recorded signal",
+        "history": 100
+      },
+      "disabled": false,
+      "timing": {}
+    }
+  ],
+  "connections": [
+    {
+      "id": "c1",
+      "source": {
+        "node": "clock",
+        "port": "time"
+      },
+      "target": {
+        "node": "w1",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c2",
+      "source": {
+        "node": "clock",
+        "port": "time"
+      },
+      "target": {
+        "node": "w5",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c3",
+      "source": {
+        "node": "w1",
+        "port": "result"
+      },
+      "target": {
+        "node": "s1",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c4",
+      "source": {
+        "node": "w5",
+        "port": "result"
+      },
+      "target": {
+        "node": "s5",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c5",
+      "source": {
+        "node": "s5",
+        "port": "result"
+      },
+      "target": {
+        "node": "small",
+        "port": "a"
+      }
+    },
+    {
+      "id": "c6",
+      "source": {
+        "node": "k",
+        "port": "value"
+      },
+      "target": {
+        "node": "small",
+        "port": "b"
+      }
+    },
+    {
+      "id": "c7",
+      "source": {
+        "node": "s1",
+        "port": "result"
+      },
+      "target": {
+        "node": "signal",
+        "port": "a"
+      }
+    },
+    {
+      "id": "c8",
+      "source": {
+        "node": "small",
+        "port": "result"
+      },
+      "target": {
+        "node": "signal",
+        "port": "b"
+      }
+    },
+    {
+      "id": "c9",
+      "source": {
+        "node": "clock",
+        "port": "time"
+      },
+      "target": {
+        "node": "recorder",
+        "port": "time"
+      }
+    },
+    {
+      "id": "c10",
+      "source": {
+        "node": "signal",
+        "port": "result"
+      },
+      "target": {
+        "node": "recorder",
+        "port": "signal"
+      }
+    },
+    {
+      "id": "c11",
+      "source": {
+        "node": "clock",
+        "port": "@done"
+      },
+      "target": {
+        "node": "recorder",
+        "port": "stop"
+      }
+    },
+    {
+      "id": "c12",
+      "source": {
+        "node": "signal",
+        "port": "result"
+      },
+      "target": {
+        "node": "plot",
+        "port": "value"
+      }
+    }
+  ],
+  "ui": {}
+}
