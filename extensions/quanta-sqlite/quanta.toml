@@ -1,0 +1,13 @@
+[extension]
+id = "quanta.sqlite"
+name = "QUANTA SQLite"
+version = "0.1.0"
+author = "QUANTA"
+description = "SQLite databases through a shared connection handle: open, execute (with parameters or as a script), query to rows, insert, update, delete, and explicit transactions. Standard library only."
+license = "MIT"
+repository = ""
+quanta = ">=0.1,<0.2"
+entry = "__init__:register"
+python_dependencies = []
+requires = {}
+capabilities = ["filesystem"]

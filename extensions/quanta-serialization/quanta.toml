@@ -1,0 +1,13 @@
+[extension]
+id = "quanta.serialization"
+name = "QUANTA serialization"
+version = "0.1.0"
+author = "QUANTA"
+description = "JSON, CSV and MessagePack encoding and decoding of plain data (no arbitrary-object deserialization)."
+license = "MIT"
+repository = ""
+quanta = ">=0.1,<0.2"
+entry = "__init__:register"
+python_dependencies = ["msgpack>=1.0,<2"]
+requires = {}
+capabilities = []

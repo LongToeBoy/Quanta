@@ -1,0 +1,13 @@
+[extension]
+id = "quanta.state"
+name = "QUANTA state"
+version = "0.1.0"
+author = "QUANTA"
+description = "Per-instance memory: registers, sample and hold, delays, counters, accumulators, queues, buffers, rate limiting and change, threshold and edge detection. Standard library only."
+license = "MIT"
+repository = ""
+quanta = ">=0.1,<0.2"
+entry = "__init__:register"
+python_dependencies = []
+requires = {}
+capabilities = []

@@ -1,0 +1,13 @@
+[extension]
+id = "quanta.serial"
+name = "QUANTA serial"
+version = "0.1.0"
+author = "QUANTA"
+description = "Serial ports through a persistent connection handle: list ports, open and configure (baud, framing, flow control, timeouts), read bytes or lines, a streaming receiver (chunks, delimited or fixed frames), write, flush, status and close. Includes simulated devices (sim://) for testing without hardware."
+license = "MIT"
+repository = ""
+quanta = ">=0.1,<0.2"
+entry = "__init__:register"
+python_dependencies = ["pyserial>=3.5"]
+requires = {}
+capabilities = ["hardware"]

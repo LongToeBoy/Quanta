@@ -31,6 +31,17 @@ node_modules/
 !/extensions/quanta-string/
 !/extensions/quanta-http/
 !/extensions/quanta-code/
+!/extensions/quanta-math/
+!/extensions/quanta-logic/
+!/extensions/quanta-state/
+!/extensions/quanta-collections/
+!/extensions/quanta-serialization/
+!/extensions/quanta-binary/
+!/extensions/quanta-process/
+!/extensions/quanta-files/
+!/extensions/quanta-sqlite/
+!/extensions/quanta-serial/
+!/extensions/quanta-usb/
 /workflows/*
 !/workflows/demo-arithmetic.json
 !/workflows/demo-barrier-sync.json

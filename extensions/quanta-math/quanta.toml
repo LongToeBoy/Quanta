@@ -1,0 +1,13 @@
+[extension]
+id = "quanta.math"
+name = "QUANTA math"
+version = "0.1.0"
+author = "QUANTA"
+description = "Arithmetic, functions, trigonometry (radians), statistics and constants. Generic over int and float; standard library only."
+license = "MIT"
+repository = ""
+quanta = ">=0.1,<0.2"
+entry = "__init__:register"
+python_dependencies = []
+requires = {}
+capabilities = []

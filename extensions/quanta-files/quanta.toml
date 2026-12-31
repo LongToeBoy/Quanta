@@ -1,0 +1,13 @@
+[extension]
+id = "quanta.files"
+name = "QUANTA files"
+version = "0.1.0"
+author = "QUANTA"
+description = "Read, write and append text and binary files, file information, directory listing and creation, copy, move, delete, path join/split and a polling file watcher. Standard library only."
+license = "MIT"
+repository = ""
+quanta = ">=0.1,<0.2"
+entry = "__init__:register"
+python_dependencies = []
+requires = {}
+capabilities = ["filesystem"]

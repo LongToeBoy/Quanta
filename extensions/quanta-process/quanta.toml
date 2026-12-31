@@ -1,0 +1,13 @@
+[extension]
+id = "quanta.process"
+name = "QUANTA processes"
+version = "0.1.0"
+author = "QUANTA"
+description = "One-shot commands and persistent subprocesses with streamed stdout/stderr, stdin writes, status, wait and stop, plus environment variables. Direct argv invocation by default; shell mode is opt-in. Standard library only."
+license = "MIT"
+repository = ""
+quanta = ">=0.1,<0.2"
+entry = "__init__:register"
+python_dependencies = []
+requires = {}
+capabilities = ["subprocess"]

@@ -1,0 +1,13 @@
+[extension]
+id = "quanta.usb"
+name = "QUANTA USB and HID"
+version = "0.1.0"
+author = "QUANTA"
+description = "Raw USB devices (pyusb with a libusb backend: discover, inspect descriptors, open and claim an interface, bulk/interrupt read and write, control transfers) and HID devices (hidapi: discover, open, read and write reports, feature reports). Both backends are optional; nodes explain what is missing. Never replaces operating-system drivers."
+license = "MIT"
+repository = ""
+quanta = ">=0.1,<0.2"
+entry = "__init__:register"
+python_dependencies = []
+requires = {}
+capabilities = ["hardware"]

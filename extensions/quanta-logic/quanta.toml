@@ -1,0 +1,13 @@
+[extension]
+id = "quanta.logic"
+name = "QUANTA logic"
+version = "0.1.0"
+author = "QUANTA"
+description = "Boolean operations, comparisons, data selection (select, switch, multiplexer) and event routing (gate, router, AND, OR, counter, debounce). Standard library only."
+license = "MIT"
+repository = ""
+quanta = ">=0.1,<0.2"
+entry = "__init__:register"
+python_dependencies = []
+requires = {}
+capabilities = []

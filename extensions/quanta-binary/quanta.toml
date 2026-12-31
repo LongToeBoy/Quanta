@@ -1,0 +1,13 @@
+[extension]
+id = "quanta.binary"
+name = "QUANTA binary"
+version = "0.1.0"
+author = "QUANTA"
+description = "Bytes manipulation, struct packing and unpacking, hex and base64, integer/bytes conversion, bitwise operations and checksums (CRC-8/16/32, Adler-32, sum, XOR). Standard library only."
+license = "MIT"
+repository = ""
+quanta = ">=0.1,<0.2"
+entry = "__init__:register"
+python_dependencies = []
+requires = {}
+capabilities = []
