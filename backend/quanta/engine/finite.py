@@ -178,6 +178,9 @@ class Run:
             if self.config[nid].disabled:
                 self.stats[nid].state = NodeState.DISABLED.value
         self._setup_done: set[str] = set()
+        self._setup_started: set[str] = set()
+        self._setup_locks: dict[str, asyncio.Lock] = {}
+        self._had_failure = False
         self._cancelled = False
         self._cancel_reason: str | None = None
         self._tasks: list[asyncio.Task] = []
@@ -243,11 +246,16 @@ class Run:
     async def _ensure_setup(self, nid: str) -> None:
         if nid in self._setup_done:
             return
-        inst, ctx = self.instances[nid], self.contexts[nid]
-        await self._call(inst, "setup", ctx)
-        self._setup_done.add(nid)
-        if type(inst).stateful:
-            inst.reset()
+        lock = self._setup_locks.setdefault(nid, asyncio.Lock())
+        async with lock:  # emit and process phases of one node must not both run setup
+            if nid in self._setup_done:
+                return
+            inst, ctx = self.instances[nid], self.contexts[nid]
+            self._setup_started.add(nid)
+            await self._call(inst, "setup", ctx)
+            self._setup_done.add(nid)
+            if type(inst).stateful:
+                inst.reset()
 
     def _check_outputs(self, nid: str, result: Any) -> dict[str, Any]:
         if result is None:
@@ -295,13 +303,14 @@ class Run:
             self._emit({"type": "tick_finished", "tick": tick, "failed": failed})
             if failed:
                 break
-        status = "cancelled" if self._cancelled else "failed" if failed else "completed"
+        status = "failed" if self._had_failure else "cancelled" if self._cancelled else "completed"
         duration = time.perf_counter() - start
         self._emit({"type": "run_finished", "status": status, "duration": duration, "ticks": self._ticks_done})
         return RunResult(self.id, status, self._ticks_done, duration, self.stats, self._last_outputs)
 
     async def _tick(self, tick: int) -> bool:
         self.clock.on_tick(tick)
+        self._last_outputs.clear()  # results always describe the most recent tick only
         values: dict[tuple[str, str], Any] = {}
         refs = dict(self.consumers)
         done: dict[str, asyncio.Event] = {}
@@ -322,6 +331,8 @@ class Run:
         def fail(nid: str, exc: BaseException) -> None:
             nonlocal any_failed
             any_failed = True
+            self._had_failure = True
+            self._last_outputs.pop(nid, None)
             st = self.stats[nid]
             st.error = str(exc) or type(exc).__name__
             st.traceback = "".join(tb.format_exception(exc))
@@ -366,12 +377,18 @@ class Run:
                     status[nid] = _DISABLED
                     return
                 st.reason = None
+                if cls.state_boundary:
+                    # two-phase contract: absorb only after this node's own emit has finished
+                    await done[f"{nid}#emit"].wait()
+                    emit_status = status.get(f"{nid}#emit")
+                    if emit_status == _FAILED:
+                        status[nid] = _FAILED  # fail() already set state and error
+                        return
+                    if emit_status != _OK:
+                        raise asyncio.CancelledError
                 self._set_state(nid, NodeState.WAITING)
                 for c in self.incoming[nid]:
                     await done[src_key(c.source.node)].wait()
-                if status.get(f"{nid}#emit") == _FAILED:
-                    status[nid] = _FAILED
-                    return
                 inputs: dict[str, Any] = {}
                 for c in self.incoming[nid]:
                     port = cls.inputs[c.target.port]
@@ -454,7 +471,7 @@ class Run:
         if self._closed:
             return
         self._closed = True
-        for nid in list(self._setup_done):
+        for nid in [n for n in self.active if n in self._setup_started]:
             try:
                 await self._call(self.instances[nid], "teardown", self.contexts[nid])
             except Exception:

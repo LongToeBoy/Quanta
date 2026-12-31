@@ -74,7 +74,8 @@ def register(api):
 
 * Extensions run as unsandboxed Python in the QUANTA process. Install only extensions you trust.
 * Sync nodes run in worker threads and cannot be forcibly interrupted on cancel; they should
-  check `context.cancelled`.
+  check `context.cancelled`. After a cancel, such a thread may still be running when
+  `teardown()` is called, so teardown should tolerate that.
 * Treating outputs as read-only is a convention; nothing enforces it.
 * Caching is not implemented (the `cacheable` flag is reserved).
 * The secrets file (`.quanta/secrets.json`) is plaintext; environment variables

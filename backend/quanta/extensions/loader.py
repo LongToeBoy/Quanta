@@ -75,6 +75,7 @@ class ExtensionManager:
         self.disabled = set(disabled or ())
         self.core_version = core_version
         self.records: dict[str, ExtensionRecord] = {}
+        self._preview_undo: list = []
 
     def discover(self) -> list[ExtensionRecord]:
         found: list[ExtensionRecord] = []
@@ -124,7 +125,10 @@ class ExtensionManager:
 
         for ext_id in order:
             self._load_one(by_id[ext_id], by_id)
-        self.records = {r.id: r for r in records}
+        self.records = {}
+        for r in records:  # a duplicate id must not shadow the copy that actually loaded
+            key = r.id if r.id not in self.records else f"{r.id}@{r.path.name}"
+            self.records[key] = r
         for rec in records:
             if rec.status in (FAILED, INCOMPATIBLE, MISSING_DEPENDENCY):
                 log.warning("extension %s: %s: %s", rec.id, rec.status, rec.error)
@@ -169,6 +173,8 @@ class ExtensionManager:
             rec.status = LOADED
             rec.log.append(f"loaded {len(rec.nodes)} nodes, {len(rec.types)} types")
         except Exception as exc:
+            for td, old in reversed(self._preview_undo):
+                td.preview = old
             self.nodes.unregister_owner(m.id)
             self.types.unregister_owner(m.id)
             for name in [k for k in sys.modules if k == mod_name or k.startswith(mod_name + ".")]:
@@ -190,6 +196,7 @@ class ExtensionManager:
 
     def _commit(self, api: ExtensionAPI, rec: ExtensionRecord) -> None:
         ext_id = api.extension_id
+        self._preview_undo = []
         for td in api.staged_types:
             if not td.id.startswith(ext_id + "."):
                 raise ValueError(f"type id '{td.id}' must start with '{ext_id}.'")
@@ -201,6 +208,7 @@ class ExtensionManager:
             td = self.types.get(type_id)
             if td.owner != ext_id and td.preview is not None:
                 raise ValueError(f"type '{type_id}' already has a preview handler")
+            self._preview_undo.append((td, td.preview))
             td.preview = fn
         for cls in api.staged_nodes:
             self.nodes.register(cls, owner=ext_id)

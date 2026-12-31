@@ -74,27 +74,23 @@ def find_cycle(node_ids: list[str], edges: list[tuple[str, str]]) -> list[str] |
         adj.setdefault(b, [])
     WHITE, GREY, BLACK = 0, 1, 2
     color = {n: WHITE for n in adj}
-    stack: list[str] = []
-
-    def visit(n: str) -> list[str] | None:
-        color[n] = GREY
-        stack.append(n)
-        for m in adj[n]:
-            if color[m] == GREY:
-                return stack[stack.index(m):] + [m]
-            if color[m] == WHITE:
-                found = visit(m)
-                if found:
-                    return found
-        stack.pop()
-        color[n] = BLACK
-        return None
-
-    for n in adj:
-        if color[n] == WHITE:
-            found = visit(n)
-            if found:
-                return found
+    for root in adj:  # iterative DFS: large graphs must not hit the recursion limit
+        if color[root] != WHITE:
+            continue
+        path: list[str] = [root]
+        iters = [iter(adj[root])]
+        color[root] = GREY
+        while iters:
+            m = next(iters[-1], None)
+            if m is None:
+                color[path.pop()] = BLACK
+                iters.pop()
+            elif color[m] == GREY:
+                return path[path.index(m):] + [m]
+            elif color[m] == WHITE:
+                color[m] = GREY
+                path.append(m)
+                iters.append(iter(adj[m]))
     return None
 
 
