@@ -132,11 +132,23 @@ committed like an activation: data first, then events. A source's `@done` fires 
   external-event clocks are realtime sources.
 
 Clocks are ordinary nodes shipped by an ordinary extension (`quanta.timing`): Virtual Clock,
-Realtime Clock, Manual Trigger and Divider. Event combination and routing (Event AND, Event OR,
+Step Clock, Realtime Clock, Accelerated Clock, Manual Trigger and Divider. Event combination and routing (Event AND, Event OR,
 Gate, Router, Event Counter, Debounce) live in `quanta.logic`; the old `quanta.timing.barrier`,
 `.gate`, `.event_counter` and `.sample` identifiers still load, as aliases. A tick is just an event with a
 `tick` index; no tick maps to a fixed amount of physical time. Several clocks in one workflow are
 independent domains.
+
+**Virtual time versus accelerated time.** Virtual Clock and Step Clock are virtual sources
+with control events (`pause`, `resume`, `step`, `advance`, `advance_to`, `reset`,
+`set_rate`). In deterministic mode each emit returns only after its consequences are
+processed, so the next tick never overtakes downstream work, asynchronous nodes included; this
+needed no core change, because a source's `process()` (control events) and `generate()` share
+the event loop. Accelerated Clock is a realtime source: it emits accelerated virtual
+timestamps on a fast wall-clock schedule and does not wait for downstream work. For
+completion-driven advancement wire the last node's `@done` to Step Clock's `step`, or to
+Accelerated Clock's `ack` with `sync = ack`. Validation reports such loops as `event_cycle`
+warnings; they are intended. The quanta-time README lists which operations use the wall
+clock, the monotonic clock and virtual time.
 
 **Missed ticks.** A realtime clock that falls behind follows its own `missed` parameter (`skip`
 or `catch_up`) and reports `missed_ticks`. The core never retimes events.

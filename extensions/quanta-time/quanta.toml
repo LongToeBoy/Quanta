@@ -1,0 +1,13 @@
+[extension]
+id = "quanta.time"
+name = "QUANTA time"
+version = "0.1.0"
+author = "QUANTA"
+description = "Time utilities: current timestamp (wall or activation time), monotonic time, date and time components, formatting and parsing with time zones, stopwatch (monotonic or virtual time), timer and wall-clock scheduled events. Works with the quanta.timing clocks: Virtual Clock (pause, resume, reset, single steps, explicit advancement, simulation rate), Step Clock (completion-driven) and Accelerated Clock."
+license = "MIT"
+repository = ""
+quanta = ">=0.1,<0.2"
+entry = "__init__:register"
+python_dependencies = []
+requires = { "quanta.timing" = ">=0.1" }
+capabilities = []
