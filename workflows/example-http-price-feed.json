@@ -1,0 +1,280 @@
+{
+  "format": "quanta.workflow",
+  "schema_version": 1,
+  "id": "example-http-price-feed",
+  "name": "Example: HTTP price feed (subgraph)",
+  "description": "Every tick of a realtime clock publishes the URL; its completion event (@done) then fetches a JSON document from the URL in the String node, a Python Code node keeps a running average of its 'price' field, and Display shows it. HTTP Request + Python Code are wrapped in the 'Price Feed' subgraph. Point the URL at any JSON endpoint returning {\"price\": number}; the tests use a local server.",
+  "settings": {
+    "timing": {
+      "mode": "realtime"
+    }
+  },
+  "requirements": {
+    "extensions": {
+      "quanta.string": "0.1.0",
+      "quanta.timing": "0.1.0",
+      "quanta.demo": "0.1.0",
+      "quanta.http": "0.1.0",
+      "quanta.code": "0.1.0"
+    }
+  },
+  "nodes": [
+    {
+      "id": "url",
+      "type": "quanta.string.constant",
+      "version": "1.0.0",
+      "title": "URL",
+      "position": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "value": "http://127.0.0.1:8000/counter"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "clock",
+      "type": "quanta.timing.realtime_clock",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 0.0,
+        "y": 160.0
+      },
+      "parameters": {
+        "rate": 2.0,
+        "count": 5
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "price_feed",
+      "type": "core.subgraph",
+      "version": "1.0.0",
+      "title": "Price Feed",
+      "position": {
+        "x": 420.0,
+        "y": 60.0
+      },
+      "parameters": {
+        "timeout": 5.0
+      },
+      "disabled": false,
+      "timing": {},
+      "subgraph": "sg_price_feed"
+    },
+    {
+      "id": "show",
+      "type": "quanta.demo.display",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 840.0,
+        "y": 60.0
+      },
+      "parameters": {
+        "label": "avg"
+      },
+      "disabled": false,
+      "timing": {}
+    }
+  ],
+  "connections": [
+    {
+      "id": "c2",
+      "source": {
+        "node": "clock",
+        "port": "tick"
+      },
+      "target": {
+        "node": "url",
+        "port": "@exec"
+      }
+    },
+    {
+      "id": null,
+      "source": {
+        "node": "url",
+        "port": "value"
+      },
+      "target": {
+        "node": "price_feed",
+        "port": "url"
+      }
+    },
+    {
+      "id": "c5",
+      "source": {
+        "node": "url",
+        "port": "@done"
+      },
+      "target": {
+        "node": "price_feed",
+        "port": "exec"
+      }
+    },
+    {
+      "id": null,
+      "source": {
+        "node": "price_feed",
+        "port": "result"
+      },
+      "target": {
+        "node": "show",
+        "port": "value"
+      }
+    }
+  ],
+  "ui": {},
+  "subgraphs": {
+    "sg_price_feed": {
+      "id": "sg_price_feed",
+      "name": "Price Feed",
+      "description": "Fetches JSON when triggered and outputs the running average of its 'price' field.",
+      "category": "Subgraphs",
+      "version": "1.0.0",
+      "interface": [
+        {
+          "id": "in_url",
+          "name": "url",
+          "kind": "data",
+          "direction": "in",
+          "type": "core.string",
+          "optional": false
+        },
+        {
+          "id": "in_exec",
+          "name": "exec",
+          "kind": "event",
+          "direction": "in"
+        },
+        {
+          "id": "out_result",
+          "name": "result",
+          "kind": "data",
+          "direction": "out",
+          "type": "core.any"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "timeout",
+          "node": "fetch",
+          "parameter": "timeout",
+          "display_name": "Timeout (s)"
+        }
+      ],
+      "nodes": [
+        {
+          "id": "group_input",
+          "type": "core.group_input",
+          "version": "1.0.0",
+          "title": "Group Input",
+          "position": {
+            "x": 40.0,
+            "y": 60.0
+          },
+          "parameters": {},
+          "disabled": false,
+          "timing": {}
+        },
+        {
+          "id": "group_output",
+          "type": "core.group_output",
+          "version": "1.0.0",
+          "title": "Group Output",
+          "position": {
+            "x": 820.0,
+            "y": 60.0
+          },
+          "parameters": {},
+          "disabled": false,
+          "timing": {}
+        },
+        {
+          "id": "fetch",
+          "type": "quanta.http.request",
+          "version": "1.0.0",
+          "title": "Fetch",
+          "position": {
+            "x": 280.0,
+            "y": 60.0
+          },
+          "parameters": {
+            "timeout": 5.0
+          },
+          "disabled": false,
+          "timing": {}
+        },
+        {
+          "id": "average",
+          "type": "quanta.code.python",
+          "version": "0.1.0",
+          "title": "Average price",
+          "position": {
+            "x": 560.0,
+            "y": 60.0
+          },
+          "parameters": {
+            "code": "# Running average of the \"price\" field of each JSON response.\n# Not sandboxed: this runs as normal Python inside the QUANTA process.\n\ndef setup(state, ctx):\n    state[\"n\"] = 0\n    state[\"total\"] = 0.0\n\n\ndef process(ctx, state, *, x):\n    price = float(x[\"price\"]) if isinstance(x, dict) else float(x)\n    state[\"n\"] += 1\n    state[\"total\"] += price\n    return {\"result\": round(state[\"total\"] / state[\"n\"], 6)}\n"
+          },
+          "disabled": false,
+          "timing": {}
+        }
+      ],
+      "connections": [
+        {
+          "id": "c3",
+          "source": {
+            "node": "fetch",
+            "port": "json"
+          },
+          "target": {
+            "node": "average",
+            "port": "x"
+          }
+        },
+        {
+          "id": null,
+          "source": {
+            "node": "group_input",
+            "port": "url"
+          },
+          "target": {
+            "node": "fetch",
+            "port": "url"
+          }
+        },
+        {
+          "id": "c5",
+          "source": {
+            "node": "group_input",
+            "port": "exec"
+          },
+          "target": {
+            "node": "fetch",
+            "port": "@exec"
+          }
+        },
+        {
+          "id": "average_result_out",
+          "source": {
+            "node": "average",
+            "port": "result"
+          },
+          "target": {
+            "node": "group_output",
+            "port": "result"
+          }
+        }
+      ],
+      "requirements": {
+        "extensions": {}
+      },
+      "ui": {}
+    }
+  }
+}

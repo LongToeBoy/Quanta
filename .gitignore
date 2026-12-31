@@ -48,6 +48,7 @@ node_modules/
 !/workflows/demo-completion-chain.json
 !/workflows/demo-feedback.json
 !/workflows/demo-realtime-random.json
+!/workflows/example-*.json
 
 # Secrets and local configuration
 .env
