@@ -140,6 +140,26 @@ def resolve_mode(workflow: Workflow, nodes: NodeRegistry, node_ids: list[str] | 
 
 
 def validate_workflow(workflow: Workflow, nodes: NodeRegistry, types: TypeRegistry) -> ValidationReport:
+    """Validate a workflow. Subgraphs are flattened first, exactly as the engine runs them.
+
+    Issues inside subgraph instances name the top-level instance in ``node`` and the full
+    flattened id in ``path``; problems of a definition itself carry ``subgraph``.
+    """
+    from quanta.graph.subgraph import SEP, definition_issues, flatten
+    flat = flatten(workflow)
+    rep = _validate_flat(flat.workflow, nodes, types)
+    if flat.workflow is workflow:
+        return rep
+    for i in rep.issues:
+        if i.node and SEP in i.node:
+            top, inner = i.node.split(SEP, 1)
+            i.path, i.node = i.node, top
+            i.message = f"inside '{top}' at '{inner}': {i.message}"
+    rep.issues[:0] = [*flat.issues, *definition_issues(workflow, nodes, types)]
+    return rep
+
+
+def _validate_flat(workflow: Workflow, nodes: NodeRegistry, types: TypeRegistry) -> ValidationReport:
     rep = ValidationReport()
     add = rep.issues.append
 

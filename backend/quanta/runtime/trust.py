@@ -22,8 +22,9 @@ def fingerprint(inst) -> str:
 
 def code_nodes(workflow, nodes) -> list:
     """Enabled instances whose node class executes user code."""
+    from quanta.graph.subgraph import flatten
     out = []
-    for inst in workflow.nodes:
+    for inst in flatten(workflow).workflow.nodes:  # code inside subgraphs counts too
         cls = nodes.get(inst.type)
         if cls is not None and cls.executes_code and not inst.disabled:
             out.append(inst)

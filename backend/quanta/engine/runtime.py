@@ -23,6 +23,7 @@ from enum import Enum
 from typing import Any, Callable
 
 from quanta.graph.model import Workflow
+from quanta.graph.subgraph import flatten
 from quanta.graph.validate import ValidationReport, port_kind, resolve_mode, validate_workflow
 from quanta.registry.nodes import NodeRegistry
 from quanta.runtime.context import ActivationContext, SourceContext
@@ -220,12 +221,26 @@ class Run:
         if not report.ok:
             raise WorkflowInvalid(report)
         self.report = report
+        # Subgraphs are inlined: the run only ever sees ordinary nodes (ids '<instance>/<inner>').
+        flat = flatten(workflow)
+        self.source_workflow, self.composites = workflow, flat.composites
+        self.workflow = workflow = flat.workflow
         by_id = {n.id: n for n in workflow.nodes}
         if options.targets:
-            unknown = [t for t in options.targets if t not in by_id]
+            targets: list[str] = []
+            unknown = []
+            for t in options.targets:
+                if t in by_id:
+                    targets.append(t)
+                elif t in self.composites:
+                    targets.extend(self.composites[t])
+                else:
+                    unknown.append(t)
             if unknown:
                 raise ValueError(f"unknown target nodes: {unknown}")
-            active, frontier = set(options.targets), list(options.targets)
+            options = dataclasses.replace(options, targets=targets)
+            self.options = options
+            active, frontier = set(targets), list(targets)
             while frontier:
                 nid = frontier.pop()
                 for c in workflow.connections:
@@ -1032,7 +1047,7 @@ class Run:
         self._sem = asyncio.Semaphore(max(1, self.options.max_concurrency))
         start = time.perf_counter()
         self._emit({"type": "run_started", "workflow": self.workflow.id, "mode": self.mode, "nodes": self.active,
-                    "until": self.options.until})
+                    "until": self.options.until, "composites": self.composites})
         pump = asyncio.ensure_future(self._stats_pump())
         try:
             if await self._setup_all() and not self._cancelled:

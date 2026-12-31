@@ -48,6 +48,8 @@ class Node:
     dynamic_interface: ClassVar[dict[str, bool]] = {}
     # Runs user-supplied code: workflows using it need explicit trust before they execute.
     executes_code: ClassVar[bool] = False
+    # Subgraph structure (instance, Group Input/Output): flattened away, never executed.
+    structural: ClassVar[bool] = False
     # Set on classes produced by specialize(): the registered class and the instance ports.
     base_definition: ClassVar[type | None] = None
     interface_ports: ClassVar[tuple[PortSpec, ...]] = ()
@@ -193,7 +195,7 @@ class Node:
                       "side_effects": cls.side_effects, "state_boundary": cls.state_boundary,
                       "concurrent_safe": cls.concurrent_safe, "source": cls.is_source(),
                       "time_domain": cls.time_domain if cls.is_source() else None, "auto": cls.auto,
-                      "executes_code": cls.executes_code},
+                      "executes_code": cls.executes_code, "structural": cls.structural},
             "has_template": cls.has_template(),
             "dynamic_interface": {c: bool((cls.dynamic_interface or {}).get(c)) for c in CATEGORIES},
             "default_interface": default_interface(cls) if cls.dynamic_interface else None,

@@ -106,4 +106,6 @@ class Workflow(_Open):
             _drop_null_fields(d["nodes"])
             if d.get("source") is None:
                 d.pop("source", None)
+        if not data["subgraphs"]:
+            data.pop("subgraphs")
         return data

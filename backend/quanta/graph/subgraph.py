@@ -527,3 +527,36 @@ def apply_subgraph_interface(workflow: Workflow, def_id: str, interface: list[di
     if conflicts and on_conflict == "reject":
         return SubgraphInterfaceChange(workflow, False, names, conflicts)
     return SubgraphInterfaceChange(w, True, names, conflicts)
+
+
+def definition_issues(workflow: Workflow, nodes, types) -> list[Issue]:
+    """Problems of the definitions themselves: interface types and boundary connections.
+
+    Flattening checks values end to end (outer producer to inner consumer); this also enforces
+    the declared interface types on both sides of every Group Input/Output connection.
+    """
+    issues: list[Issue] = []
+    used = {n.subgraph for _, g in _all_graphs(workflow) for n in g.nodes if n.type == SUBGRAPH}
+    for def_id, defn in workflow.subgraphs.items():
+        sev = "error" if def_id in used else "warning"
+        ports, errs = parse_interface(defn.interface, None, lambda t: t in types)
+        for e in errs:
+            issues.append(Issue(sev, "invalid_interface", f"subgraph '{defn.name}': {e}", subgraph=def_id))
+        by = {n.id: n for n in defn.nodes}
+        for c in defn.connections:
+            s, d = by.get(c.source.node), by.get(c.target.node)
+            if s is None or d is None or not ({s.type, d.type} & {GROUP_INPUT, GROUP_OUTPUT, SUBGRAPH}):
+                continue  # ordinary connections are checked on the flattened graph
+            sk, st = port_info(workflow, def_id, s, c.source.port, "out", nodes)
+            dk, dt = port_info(workflow, def_id, d, c.target.port, "in", nodes)
+            if sk is None or dk is None:
+                continue  # unknown ports are reported by flatten / flat validation
+            reason = None
+            if sk != dk:
+                reason = f"cannot connect a {sk} port to a {dk} port"
+            elif sk == "data" and st and dt:
+                reason = types.check(st, dt, {}, {})
+            if reason:
+                issues.append(Issue(sev, "incompatible_connection", f"subgraph '{defn.name}': {reason}",
+                                    connection=c.key, port=c.target.port, subgraph=def_id))
+    return issues

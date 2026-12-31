@@ -61,7 +61,7 @@ def update_requirements(workflow: Workflow, nodes, extension_versions: dict[str,
     Requirements for nodes whose definitions are missing are kept as they were.
     """
     reqs = dict(workflow.requirements.extensions)
-    for inst in workflow.nodes:
+    for inst in [*workflow.nodes, *(n for d in workflow.subgraphs.values() for n in d.nodes)]:
         cls = nodes.get(inst.type)
         if cls is None:
             continue

@@ -8,6 +8,7 @@ from quanta.engine import Engine, Run, RunResult
 from quanta.extensions.loader import ExtensionManager, ExtensionRecord
 from quanta.extensions.lockfile import LOCK_NAME, linked_paths, read_lock
 from quanta.extensions.packages import PackageBackend, UvBackend
+from quanta.graph.composites import CompositeStore
 from quanta.graph.io import update_requirements
 from quanta.graph.model import Workflow
 from quanta.graph.validate import ValidationReport, validate_workflow
@@ -39,6 +40,7 @@ class Quanta:
                                            managed_dir=self.data_dir / "extensions", linked=linked_paths(lock))
         self.secrets = SecretStore(self.data_dir / "secrets.json")
         self.trust_store = TrustStore(self.data_dir / "trust.json")
+        self.composites = CompositeStore(self.data_dir / "composites")
         self.engine = Engine(self.nodes, self.types, self.secrets, trust=self.trust_store)
         self._package_backend = package_backend
         if package_backend is not None:  # verify dependencies against the environment it manages

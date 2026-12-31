@@ -24,6 +24,8 @@ from quanta.extensions.service import ApprovalRequired, ExtensionServiceError
 from quanta.extensions.sources import looks_like_git
 from quanta.graph.io import WorkflowFormatError, load_workflow, save_workflow, workflow_from_dict
 from quanta.graph.interface import apply_interface
+from quanta.graph.subgraph import (SubgraphError, apply_subgraph_interface, convert_to_subgraph, expand_subgraph,
+                                   flatten)
 from quanta.graph.validate import check_connection
 from quanta.sdk.interface import InterfaceError, parse_interface
 
@@ -117,6 +119,41 @@ class InstallRequest(BaseModel):
 class PackagesRequest(BaseModel):
     names: list[str]
     approve: bool = False
+
+
+class ConvertRequest(BaseModel):
+    workflow: dict
+    nodes: list[str]
+    name: str = "Subgraph"
+    container: str | None = None
+
+
+class ExpandRequest(BaseModel):
+    workflow: dict
+    node: str
+    container: str | None = None
+
+
+class SubgraphInterfaceRequest(BaseModel):
+    workflow: dict
+    subgraph: str
+    interface: list[dict]
+    on_conflict: str = "reject"
+
+
+class SaveCompositeRequest(BaseModel):
+    workflow: dict
+    subgraph: str
+    id: str | None = None
+    version: str | None = None
+    overwrite: bool = False
+
+
+class InstantiateRequest(BaseModel):
+    workflow: dict
+    version: str | None = None
+    container: str | None = None
+    position: list[float] | None = None
 
 
 class _RunRecord:
@@ -354,11 +391,82 @@ def create_app(quanta: Quanta, workflows_dir: Path, static_dir: Path | None = No
         w = parse(body)
         ids = set(quanta.untrusted_code(w))
         return {"untrusted": [{"id": n.id, "type": n.type, "title": n.title, "parameters": n.parameters,
-                               "interface": n.interface} for n in w.nodes if n.id in ids]}
+                               "interface": n.interface} for n in flatten(w).workflow.nodes if n.id in ids]}
 
     @app.post("/api/trust")
     def trust(body: TrustRequest):
         return {"trusted": quanta.trust(parse(body.workflow), body.nodes)}
+
+    def running(w) -> bool:
+        return any(r.result is None and r.run.workflow.id == w.id for r in runs.values())
+
+    @app.post("/api/subgraphs/convert")
+    def convert(body: ConvertRequest):
+        w = parse(body.workflow)
+        try:
+            nw, def_id, inst_id = convert_to_subgraph(w, body.nodes, quanta.nodes, name=body.name,
+                                                      container=body.container)
+        except SubgraphError as exc:
+            raise HTTPException(400, str(exc)) from None
+        return {"workflow": nw.to_dict(), "subgraph": def_id, "node": inst_id}
+
+    @app.post("/api/subgraphs/expand")
+    def expand(body: ExpandRequest):
+        try:
+            nw = expand_subgraph(parse(body.workflow), body.node, container=body.container)
+        except SubgraphError as exc:
+            raise HTTPException(400, str(exc)) from None
+        return {"workflow": nw.to_dict()}
+
+    @app.post("/api/subgraphs/interface")
+    def subgraph_interface(body: SubgraphInterfaceRequest):
+        w = parse(body.workflow)
+        if running(w):
+            raise HTTPException(409, "stop the running workflow before changing subgraph interfaces")
+        try:
+            change = apply_subgraph_interface(w, body.subgraph, body.interface, quanta.nodes, quanta.types,
+                                              body.on_conflict)
+        except (SubgraphError, InterfaceError, ValueError) as exc:
+            raise HTTPException(400, str(exc)) from None
+        return change.to_dict()
+
+    @app.get("/api/composites")
+    def composites():
+        return quanta.composites.list()
+
+    @app.post("/api/composites")
+    def save_composite(body: SaveCompositeRequest):
+        w = parse(body.workflow)
+        quanta.stamp_requirements(w)
+        try:
+            return quanta.composites.save(w, body.subgraph, composite_id=body.id, version=body.version,
+                                          overwrite=body.overwrite)
+        except FileExistsError as exc:
+            raise HTTPException(409, str(exc)) from None
+        except SubgraphError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.delete("/api/composites/{cid}/{version}")
+    def delete_composite(cid: str, version: str):
+        try:
+            if not quanta.composites.delete(cid, version):
+                raise HTTPException(404, "composite not found")
+        except SubgraphError as exc:
+            raise HTTPException(400, str(exc)) from None
+        return {"deleted": f"{cid}@{version}"}
+
+    @app.post("/api/composites/{cid}/instantiate")
+    def instantiate(cid: str, body: InstantiateRequest):
+        w = parse(body.workflow)
+        pos = tuple(body.position[:2]) if body.position and len(body.position) >= 2 else (0.0, 0.0)
+        try:
+            nw, key, nid = quanta.composites.instantiate(w, cid, body.version, container=body.container,
+                                                         position=pos)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc.args[0])) from None
+        except SubgraphError as exc:
+            raise HTTPException(400, str(exc)) from None
+        return {"workflow": nw.to_dict(), "subgraph": key, "node": nid}
 
     async def drive(rec: _RunRecord) -> None:
         try:

@@ -22,6 +22,9 @@ class NodeRegistry:
     def __init__(self, types: TypeRegistry) -> None:
         self.types = types
         self._entries: dict[str, NodeEntry] = {}
+        from quanta.registry.core_nodes import CORE_NODES
+        for cls in CORE_NODES:
+            self.register(cls, "core")
 
     def check(self, cls: type, owner: str) -> list[str]:
         if not (isinstance(cls, type) and issubclass(cls, Node)):
@@ -46,6 +49,8 @@ class NodeRegistry:
         self._entries[cls.identifier] = NodeEntry(cls, owner)
 
     def unregister_owner(self, owner: str) -> None:
+        if owner == "core":
+            raise RegistrationError("core node types cannot be unregistered")
         self._entries = {k: e for k, e in self._entries.items() if e.owner != owner}
 
     def get(self, identifier: str) -> type[Node] | None:
