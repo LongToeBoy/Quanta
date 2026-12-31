@@ -191,7 +191,7 @@ upstream never ran for that reason is cancelled too.
 at its next await. A `process()` running in a worker thread cannot be interrupted: the engine
 calls the node's `cancel()` hook and then waits for the thread to return before it reports the
 run as finished and before `teardown()` runs. Long-running thread nodes should poll
-`ctx.is_cancelled()`.
+`ctx.cancelled`.
 
 **Control after the end.** `Run.cancel()` after the run has finished is a no-op.
 `Run.send_event()` raises `RunFinished` (the server answers 409). Events sent before

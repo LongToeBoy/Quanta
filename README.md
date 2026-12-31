@@ -14,17 +14,44 @@ policies, deterministic replay).
 |---|---|
 | 1. Core contracts (SDK, types, manifest, workflow schema) | done |
 | 2. Execution engine (validation, event-driven timing, lifecycle, errors, headless CLI) | done |
-| 3. Web interface (Vue 3 + Vue Flow) | not started |
+| 3. Web interface (Vue 3 + Vue Flow) | editor, palette, inspector, timing controls, run controls done |
 | 4. Extension management (Git install, enable/disable UI) | discovery/loading done; install not started |
-| 5. Runtime observability over WebSocket | engine events done; transport not started |
-| 6. Continuous execution | engine done (realtime clocks, until cancelled); UI controls not started |
+| 5. Runtime observability over WebSocket | done: live states, stats, displays, logs |
+| 6. Continuous execution | done: realtime clocks, run until cancelled, live parameters, manual events |
 
 ## Setup (Windows, PowerShell)
 
 ```powershell
 uv venv --python 3.13 .venv
-uv pip install --python .venv\Scripts\python.exe -e ".[dev]"
+uv pip install --python .venv\Scripts\python.exe -e ".[server,dev]"
+cd frontend; npm install; npm run build; cd ..
 ```
+
+## Web interface
+
+```powershell
+.venv\Scripts\quanta.exe serve            # http://127.0.0.1:8765, serves frontend\dist
+```
+
+For frontend development, run `quanta serve` and, in a second shell, `cd frontend; npm run dev`
+(Vite on http://localhost:5173 with hot reload; `/api` is proxied to port 8765).
+
+The server binds to 127.0.0.1 and refuses browser requests from non-local origins. Binding to
+another address with `--host` prints a warning: anyone who can reach the port can run
+workflows, and workflows run extension code.
+
+In the editor:
+* Round handles are data ports, colored by type. Diamonds are events: orange for declared
+  event ports (for example a clock `tick`), purple for the engine control ports `@exec`,
+  `@publish`, `@done` and `@error`.
+* Control ports stay hidden until you click **timing** on a node, so simple graphs stay clean.
+  Connected control ports are always shown.
+* The Inspector edits parameters (those marked *live* can change during a run) and, under
+  **Timing**, the node's automatic execution and busy policy. While a run is active it shows
+  rate, latency, queue depth, dropped, not ready, superseded, domain crossings, custom counters
+  and the latched inputs with their metadata, and can send an event to any trigger port.
+* Validation runs on the backend after every edit. The toolbar shows the issue count; with no
+  node selected, the Inspector lists the issues.
 
 ## Headless usage
 
@@ -76,9 +103,9 @@ counter, sample) are complete examples that use nothing beyond the public SDK.
 ## Known limitations
 
 * Extensions run as unsandboxed Python in the QUANTA process. Install only extensions you trust.
-* Sync nodes run in worker threads and cannot be forcibly interrupted on cancel; they should
-  check `context.cancelled`. After a cancel, such a thread may still be running when
-  `teardown()` is called, so teardown should tolerate that.
+* Sync nodes run in worker threads and cannot be forcibly interrupted on cancel. The engine
+  waits for the thread to return before it finishes the run and calls `teardown()`, so a
+  long-running sync node should check `context.cancelled`.
 * Treating outputs as read-only is a convention; nothing enforces it.
 * Caching is not implemented (the `cacheable` flag is reserved).
 * The secrets file (`.quanta/secrets.json`) is plaintext; environment variables

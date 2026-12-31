@@ -1,0 +1,134 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { api } from '../api'
+import { useWorkflow } from '../stores/workflow'
+import { useRuntime } from '../stores/runtime'
+
+const emit = defineEmits<{ loaded: [] ; issues: [] }>()
+const workflow = useWorkflow()
+const runtime = useRuntime()
+const files = ref<{ name: string; title?: string; error?: string }[]>([])
+const saveName = ref('')
+const mode = ref('')
+const until = ref('')
+const maxActivations = ref<number | null>(null)
+const busy = ref(false)
+const message = ref<string | null>(null)
+
+const errors = computed(() => workflow.report.issues.filter((i) => i.severity === 'error').length)
+const warnings = computed(() => workflow.report.issues.filter((i) => i.severity === 'warning').length)
+const running = computed(() => runtime.status === 'running' || runtime.status === 'starting')
+
+async function refresh() {
+  try { files.value = await api.workflows() } catch (e: any) { message.value = e.message }
+}
+onMounted(refresh)
+
+async function open(name: string) {
+  if (!name) return
+  if (workflow.dirty && !confirm('Discard unsaved changes?')) return
+  try {
+    await workflow.open(name)
+    runtime.reset()
+    saveName.value = name
+    emit('loaded')
+  } catch (e: any) { message.value = e.message }
+}
+
+function newWf() {
+  if (workflow.dirty && !confirm('Discard unsaved changes?')) return
+  workflow.newWorkflow()
+  runtime.reset()
+  saveName.value = ''
+}
+
+async function save() {
+  const name = saveName.value.trim() || workflow.meta.id
+  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(name)) { message.value = 'Use letters, digits, dot, dash or underscore for the file name.'; return }
+  busy.value = true
+  try {
+    await workflow.save(name)
+    saveName.value = name
+    message.value = `Saved ${name}.json`
+    await refresh()
+  } catch (e: any) { message.value = e.message } finally { busy.value = false }
+}
+
+async function run() {
+  const options: Record<string, unknown> = {}
+  if (mode.value) options.mode = mode.value
+  if (until.value) options.until = until.value
+  if (maxActivations.value) options.max_activations = maxActivations.value
+  await runtime.run(workflow.toDoc(), options)
+}
+
+function statusText() {
+  const s = runtime.status
+  if (s === 'idle') return ''
+  if (s === 'running' || s === 'starting') return `${s}${runtime.mode ? ` (${runtime.mode})` : ''}`
+  const d = runtime.duration != null ? `, ${runtime.duration.toFixed(2)} s` : ''
+  return `${s}${runtime.reason ? `: ${runtime.reason}` : ''}${runtime.status !== 'error' ? ` (${runtime.activations} activations${d})` : ''}`
+}
+</script>
+
+<template>
+  <div class="toolbar">
+    <strong class="brand">QUANTA</strong>
+    <select :value="workflow.fileName" @change="open(($event.target as HTMLSelectElement).value)" @focus="refresh">
+      <option value="">Open workflow</option>
+      <option v-for="f in files" :key="f.name" :value="f.name" :disabled="!!f.error" :title="f.error || f.title">{{ f.name }}{{ f.error ? ' (broken)' : '' }}</option>
+    </select>
+    <button @click="newWf">New</button>
+    <input v-model="saveName" class="name" placeholder="file name" @keydown.enter="save" />
+    <button :disabled="busy" @click="save">Save{{ workflow.dirty ? '*' : '' }}</button>
+
+    <span class="sep" />
+    <label>Mode
+      <select v-model="mode" :disabled="running">
+        <option value="">workflow default</option>
+        <option value="deterministic">deterministic</option>
+        <option value="realtime">realtime</option>
+      </select>
+    </label>
+    <label>Until
+      <select v-model="until" :disabled="running">
+        <option value="">quiescent</option>
+        <option value="cancelled">cancelled</option>
+      </select>
+    </label>
+    <label title="Stop the run after this many activations">Max
+      <input v-model.number="maxActivations" type="number" min="1" class="num" :disabled="running" placeholder="none" />
+    </label>
+    <button v-if="!running" class="primary" :disabled="errors > 0" :title="errors ? 'Fix the validation errors first' : 'Run'" @click="run">Run</button>
+    <button v-else class="danger" @click="runtime.cancel()">Cancel</button>
+    <span class="status" :class="`st-${runtime.status}`">{{ statusText() }}</span>
+
+    <span class="grow" />
+    <button class="issues" :class="{ bad: errors, warnish: !errors && warnings }" @click="emit('issues')">
+      <template v-if="workflow.validating">checking</template>
+      <template v-else-if="errors || warnings">{{ errors }} errors, {{ warnings }} warnings</template>
+      <template v-else>valid</template>
+    </button>
+    <span class="dot" :class="{ on: runtime.connected }" :title="runtime.connected ? 'Connected to the engine' : 'Disconnected from the engine'" />
+    <span v-if="message" class="msg" @click="message = null">{{ message }}</span>
+  </div>
+</template>
+
+<style scoped>
+.toolbar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.brand { letter-spacing: .12em; margin-right: 6px; }
+.name { width: 140px; }
+.num { width: 70px; }
+label { display: flex; align-items: center; gap: 4px; color: var(--muted); }
+.sep { width: 1px; height: 20px; background: var(--border); }
+.grow { flex: 1; }
+.status { color: var(--muted); max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-completed { color: var(--ok); }
+.st-failed, .st-error { color: var(--error); }
+.st-cancelled { color: var(--warn); }
+.issues.bad { border-color: var(--error); color: var(--error); }
+.issues.warnish { border-color: var(--warn); color: var(--warn); }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--error); }
+.dot.on { background: var(--ok); }
+.msg { color: var(--muted); cursor: pointer; }
+</style>

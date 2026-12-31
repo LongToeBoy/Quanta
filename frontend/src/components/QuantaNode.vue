@@ -1,0 +1,179 @@
+<script setup lang="ts">
+import { computed, nextTick, ref } from 'vue'
+import { Handle, Position, useVueFlow } from '@vue-flow/core'
+import type { NodeProps } from '@vue-flow/core'
+import type { NodeInstance } from '../types'
+import { CONTROL_IN, CONTROL_OUT, useCatalog } from '../stores/catalog'
+import { useWorkflow } from '../stores/workflow'
+import { useRuntime } from '../stores/runtime'
+
+const props = defineProps<NodeProps<{ inst: NodeInstance }>>()
+const catalog = useCatalog()
+const workflow = useWorkflow()
+const runtime = useRuntime()
+const { updateNodeInternals } = useVueFlow()
+
+const inst = computed(() => props.data.inst)
+const def = computed(() => catalog.byId.get(inst.value.type))
+const connected = computed(() => workflow.connectedPorts(props.id))
+const showTiming = ref(false)
+
+interface Port { name: string; label: string; kind: 'data' | 'event' | 'control'; color?: string; title: string; optional?: boolean }
+
+const dataIn = computed<Port[]>(() => (def.value?.inputs ?? []).map((p) => ({
+  name: p.name, label: p.display_name || p.name, kind: 'data', color: catalog.color(p.type), optional: p.optional,
+  title: `${p.name}: ${catalog.typeById.get(p.type ?? '')?.display_name ?? p.type}${p.optional ? ' (optional)' : ''}${p.description ? `\n${p.description}` : ''}`,
+})))
+const dataOut = computed<Port[]>(() => (def.value?.outputs ?? []).map((p) => ({
+  name: p.name, label: p.display_name || p.name, kind: 'data', color: catalog.color(p.type),
+  title: `${p.name}: ${catalog.typeById.get(p.type ?? '')?.display_name ?? p.type}${p.description ? `\n${p.description}` : ''}`,
+})))
+const hiddenControls = computed(() => {
+  const all = [...CONTROL_IN.map((n) => `in:${n}`), ...CONTROL_OUT.map((n) => `out:${n}`)]
+  return all.filter((k) => !connected.value.has(k)).length
+})
+function controls(names: string[], side: 'in' | 'out'): Port[] {
+  const descs = side === 'in' ? def.value?.control_inputs : def.value?.control_outputs
+  return names
+    .filter((n) => showTiming.value || connected.value.has(`${side}:${n}`))
+    .map((n) => ({ name: n, label: n, kind: 'control', title: descs?.find((d) => d.name === n)?.description ?? n }))
+}
+const eventIn = computed<Port[]>(() => [
+  ...controls(CONTROL_IN, 'in'),
+  ...(def.value?.event_inputs ?? []).map((p) => ({ name: p.name, label: p.display_name || p.name, kind: 'event' as const, title: p.description || `event input ${p.name}` })),
+])
+const eventOut = computed<Port[]>(() => [
+  ...(def.value?.event_outputs ?? []).map((p) => ({ name: p.name, label: p.display_name || p.name, kind: 'event' as const, title: p.description || `event output ${p.name}` })),
+  ...controls(CONTROL_OUT, 'out'),
+])
+function rows(left: Port[], right: Port[]) {
+  return Array.from({ length: Math.max(left.length, right.length) }, (_, i) => ({ l: left[i], r: right[i] }))
+}
+const eventRows = computed(() => rows(eventIn.value, eventOut.value))
+const dataRows = computed(() => rows(dataIn.value, dataOut.value))
+
+const state = computed(() => runtime.states[props.id]?.state ?? (inst.value.disabled ? 'disabled' : ''))
+const st = computed(() => runtime.stats[props.id])
+const issues = computed(() => workflow.issuesByNode.get(props.id) ?? [])
+const errors = computed(() => issues.value.filter((i) => i.severity === 'error'))
+const display = computed(() => runtime.displays[props.id])
+const prog = computed(() => runtime.progress[props.id])
+const title = computed(() => inst.value.title || def.value?.display_name || inst.value.type)
+const timingSet = computed(() => Object.keys(inst.value.timing ?? {}).length > 0)
+
+async function toggleTiming() {
+  showTiming.value = !showTiming.value
+  await nextTick()
+  updateNodeInternals([props.id])
+}
+
+function fmtRate(r: number | null | undefined) {
+  if (r == null) return ''
+  return r >= 10 ? `${r.toFixed(0)}/s` : `${r.toFixed(2)}/s`
+}
+function displayText(d: { kind: string; data: any }) {
+  if (d.kind === 'text') return String(d.data?.text ?? '')
+  try { return JSON.stringify(d.data, null, 1) } catch { return String(d.data) }
+}
+</script>
+
+<template>
+  <div class="qn" :class="[state && `s-${state}`, { selected: props.selected, missing: !def, disabled: inst.disabled }]">
+    <div class="qn-head">
+      <span class="qn-title" :title="`${inst.id} (${inst.type})`">{{ title }}</span>
+      <span v-if="errors.length" class="qn-issue" :title="errors.map((i) => i.message).join('\n')">{{ errors.length }}</span>
+      <span v-else-if="issues.length" class="qn-issue warn" :title="issues.map((i) => i.message).join('\n')">{{ issues.length }}</span>
+      <span v-if="state" class="qn-state" :title="runtime.states[props.id]?.reason || runtime.states[props.id]?.error || state">{{ state }}</span>
+    </div>
+    <div v-if="!def" class="qn-missing">Missing node type<br /><span class="mono">{{ inst.type }}</span></div>
+
+    <div v-for="(row, i) in eventRows" :key="`e${i}`" class="qn-row ev">
+      <div class="qn-cell l">
+        <template v-if="row.l">
+          <Handle :id="row.l.name" type="target" :position="Position.Left" :class="['h', `h-${row.l.kind}`]" :title="row.l.title" />
+          <span :class="`lbl-${row.l.kind}`">{{ row.l.label }}</span>
+        </template>
+      </div>
+      <div class="qn-cell r">
+        <template v-if="row.r">
+          <span :class="`lbl-${row.r.kind}`">{{ row.r.label }}</span>
+          <Handle :id="row.r.name" type="source" :position="Position.Right" :class="['h', `h-${row.r.kind}`]" :title="row.r.title" />
+        </template>
+      </div>
+    </div>
+
+    <div v-for="(row, i) in dataRows" :key="`d${i}`" class="qn-row">
+      <div class="qn-cell l">
+        <template v-if="row.l">
+          <Handle :id="row.l.name" type="target" :position="Position.Left" class="h h-data" :style="{ background: row.l.color }" :title="row.l.title" />
+          <span :class="{ opt: row.l.optional }">{{ row.l.label }}</span>
+        </template>
+      </div>
+      <div class="qn-cell r">
+        <template v-if="row.r">
+          <span>{{ row.r.label }}</span>
+          <Handle :id="row.r.name" type="source" :position="Position.Right" class="h h-data" :style="{ background: row.r.color }" :title="row.r.title" />
+        </template>
+      </div>
+    </div>
+
+    <div v-if="prog && prog.fraction != null" class="qn-progress"><div :style="{ width: `${Math.round(prog.fraction * 100)}%` }" /></div>
+    <pre v-if="display" class="qn-display mono">{{ displayText(display) }}</pre>
+
+    <div class="qn-foot">
+      <button v-if="def && hiddenControls" class="qn-timing nodrag" :class="{ on: showTiming, set: timingSet }" @click.stop="toggleTiming">
+        {{ showTiming ? 'hide timing' : 'timing' }}
+      </button>
+      <span v-if="st" class="qn-stats mono" :title="`executions ${st.executions}, queue ${st.queue_depth}/${st.queue_max}, dropped ${st.dropped}`">
+        {{ st.executions }}x
+        <template v-if="st.rate"> {{ fmtRate(st.rate) }}</template>
+        <template v-if="st.queue_depth"> q{{ st.queue_depth }}</template>
+        <span v-if="st.dropped" class="warn"> -{{ st.dropped }}</span>
+      </span>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.qn {
+  min-width: 150px; max-width: 260px; background: var(--panel); border: 1px solid var(--border);
+  border-radius: 6px; font-size: 12px; box-shadow: 0 2px 6px #0006;
+}
+.qn.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.qn.missing { border-style: dashed; border-color: var(--error); }
+.qn.disabled { opacity: .5; }
+.qn.s-running { border-color: #42a5f5; }
+.qn.s-failed { border-color: var(--error); }
+.qn.s-completed .qn-state, .qn.s-done .qn-state { background: #2e5d32; }
+.qn.s-failed .qn-state { background: #7a2a2a; }
+.qn.s-running .qn-state { background: #1f4f80; }
+.qn.s-cancelled .qn-state { background: #5d4a1e; }
+.qn-head { display: flex; align-items: center; gap: 6px; padding: 5px 8px; background: var(--panel-2); border-radius: 6px 6px 0 0; }
+.qn-title { font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qn-state { font-size: 10px; padding: 0 5px; border-radius: 3px; background: #3a3f4b; color: var(--text); }
+.qn-issue { font-size: 10px; min-width: 16px; text-align: center; border-radius: 8px; background: var(--error); color: #fff; }
+.qn-issue.warn { background: var(--warn); color: #222; }
+.qn-missing { padding: 6px 8px; color: var(--error); }
+.qn-row { display: flex; justify-content: space-between; min-height: 20px; }
+.qn-row.ev { min-height: 18px; font-size: 11px; }
+.qn-cell { position: relative; display: flex; align-items: center; padding: 0 10px; flex: 1; }
+.qn-cell.r { justify-content: flex-end; }
+.lbl-event { color: var(--event); }
+.lbl-control { color: var(--control); font-family: ui-monospace, Consolas, monospace; }
+.opt { color: var(--muted); font-style: italic; }
+.h { width: 9px; height: 9px; border: 1px solid #0008; }
+.h-data { border-radius: 50%; }
+.h-event, .h-control { border-radius: 1px; width: 8px; height: 8px; }
+.h-event.vue-flow__handle-left, .h-control.vue-flow__handle-left { transform: translate(-50%, -50%) rotate(45deg); }
+.h-event.vue-flow__handle-right, .h-control.vue-flow__handle-right { transform: translate(50%, -50%) rotate(45deg); }
+.h-event { background: var(--event); }
+.h-control { background: var(--control); }
+.qn-display { margin: 4px 8px; padding: 4px 6px; background: var(--bg); border-radius: 4px; max-height: 120px; overflow: auto; white-space: pre-wrap; }
+.qn-progress { height: 3px; margin: 4px 8px; background: var(--bg); }
+.qn-progress div { height: 100%; background: var(--accent); }
+.qn-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 2px 6px 4px; min-height: 6px; }
+.qn-timing { font-size: 10px; padding: 0 6px; color: var(--muted); background: transparent; border-color: transparent; }
+.qn-timing.on, .qn-timing:hover { color: var(--control); }
+.qn-timing.set { color: var(--control); }
+.qn-stats { font-size: 10px; color: var(--muted); margin-left: auto; }
+</style>
