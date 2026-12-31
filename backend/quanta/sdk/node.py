@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from typing import Any, ClassVar, Mapping
 
+from quanta.sdk.generics import TypeVar, var_name
 from quanta.sdk.interface import CATEGORIES, InterfaceError, PortSpec, default_interface, interface_key
 from quanta.sdk.ports import (AUTO_POLICIES, CONTROL_INPUTS, CONTROL_OUTPUTS, EventInput, EventOutput, Input,
                               Output, Parameter, ParameterError)
@@ -53,6 +54,13 @@ class Node:
     # Set on classes produced by specialize(): the registered class and the instance ports.
     base_definition: ClassVar[type | None] = None
     interface_ports: ClassVar[tuple[PortSpec, ...]] = ()
+    # Generic ports: a port typed "$T" uses type_vars["T"] (see quanta.sdk.generics).
+    type_vars: ClassVar[dict[str, TypeVar]] = {}
+    # Set on classes produced by bind(): variable -> concrete type.
+    type_bindings: ClassVar[dict[str, str]] = {}
+    # Former identifiers of this node (e.g. after moving it to another extension). Workflows
+    # saved with an alias load as this node; see migrate().
+    aliases: ClassVar[tuple[str, ...]] = ()
 
     def __init__(self, parameters: Mapping[str, Any] | None = None, *, instance_id: str | None = None) -> None:
         self.instance_id = instance_id
@@ -115,6 +123,41 @@ class Node:
         return sub
 
     @classmethod
+    def bind(cls, bindings: dict[str, str]) -> type["Node"]:
+        """A subclass whose ``$T`` port types are replaced by ``bindings`` (cached)."""
+        if not cls.type_vars:
+            return cls
+        full = {v: bindings.get(v, tv.bound) for v, tv in cls.type_vars.items()}
+        cache = cls.__dict__.get("_bound")
+        if cache is None:
+            cache = {}
+            setattr(cls, "_bound", cache)
+        key = tuple(sorted(full.items()))
+        hit = cache.get(key)
+        if hit is not None:
+            return hit
+
+        def sub(ports: dict) -> dict:
+            out = {}
+            for name, p in ports.items():
+                v = var_name(getattr(p, "type", None))
+                out[name] = p if v is None else type(p)(**{**p.__dict__, "type": full.get(v, "core.any")})
+            return out
+        bound = type(cls.__name__, (cls,), {"inputs": sub(cls.inputs), "outputs": sub(cls.outputs),
+                                             "type_bindings": full, "type_vars": {}, "_generic": cls,
+                                             "__module__": cls.__module__, "__qualname__": cls.__qualname__,
+                                             "__doc__": cls.__doc__})
+        if len(cache) > 256:
+            cache.clear()
+        cache[key] = bound
+        return bound
+
+    @classmethod
+    def migrate(cls, old_type: str, parameters: dict[str, Any]) -> dict[str, Any]:
+        """Parameters for an instance saved under the alias ``old_type``. Default: unchanged."""
+        return parameters
+
+    @classmethod
     def template(cls, ports: list[PortSpec]) -> dict[str, Any] | None:
         """Optional: parameter values (e.g. starter code) matching an interface. None = no template."""
         return None
@@ -174,6 +217,19 @@ class Node:
         for name, p in cls.parameters.items():
             if not isinstance(p, Parameter):
                 errs.append(f"parameter '{name}' must be a Parameter")
+        for v, tv in (cls.type_vars or {}).items():
+            if not isinstance(tv, TypeVar):
+                errs.append(f"type variable '{v}' must be a TypeVar")
+            elif tv.parameter is not None and getattr(cls.parameters.get(tv.parameter), "type", None) != "type":
+                errs.append(f"type variable '{v}': parameter '{tv.parameter}' must be a Parameter('type')")
+        for ports in (cls.inputs, cls.outputs):
+            for name, port in ports.items():
+                v = var_name(getattr(port, "type", None))
+                if v is not None and v not in (cls.type_vars or {}):
+                    errs.append(f"port '{name}' uses undeclared type variable '${v}'")
+        for a in cls.aliases or ():
+            if not IDENTIFIER_RE.match(a) or a == cls.identifier:
+                errs.append(f"invalid alias '{a}'")
         return errs
 
     @classmethod
@@ -200,4 +256,6 @@ class Node:
             "dynamic_interface": {c: bool((cls.dynamic_interface or {}).get(c)) for c in CATEGORIES},
             "default_interface": default_interface(cls) if cls.dynamic_interface else None,
             "resources": dict(cls.resources),
+            "type_vars": [tv.describe(v) for v, tv in (cls.type_vars or {}).items()],
+            "aliases": list(cls.aliases or ()),
         }

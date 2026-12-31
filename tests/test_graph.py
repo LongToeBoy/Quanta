@@ -41,10 +41,15 @@ def test_migration_chain(monkeypatch):
 
 def test_valid_and_invalid_connections(app):
     assert check_connection("quanta.demo.constant", "value", "quanta.demo.add", "a", app.nodes, app.types) is None
-    assert check_connection("quanta.demo.counter", "count", "quanta.demo.add", "a", app.nodes, app.types)
+    # Add is generic over core.number now: int is accepted, a non-number is not
+    assert check_connection("quanta.demo.counter", "count", "quanta.demo.add", "a", app.nodes, app.types) is None
+    assert check_connection("quanta.logic.bool_constant", "value", "quanta.demo.add", "a", app.nodes, app.types)
     assert check_connection("quanta.demo.counter", "count", "quanta.demo.display", "value", app.nodes, app.types) is None
     assert "no output" in check_connection("quanta.demo.add", "nope", "quanta.demo.add", "a", app.nodes, app.types)
     w = wf([("n", "counter"), ("a", "add"), ("c", "constant")], [("n.count", "a.a"), ("c.value", "a.b")])
+    rep = app.validate(w)  # int + float: the generic Add binds $T to their join, core.number
+    assert rep.ok and rep.port_types["a"]["out:result"] == "core.number"
+    w = wf([("n", "quanta.logic.bool_constant"), ("a", "add"), ("c", "constant")], [("n.value", "a.a"), ("c.value", "a.b")])
     assert "incompatible_connection" in app.validate(w).codes()
 
 
@@ -96,5 +101,5 @@ def test_missing_extension_placeholder(app):
 def test_requirements_stamped(app):
     w = wf([("c", "constant")], [])
     app.stamp_requirements(w)
-    assert w.requirements.extensions == {"quanta.demo": "0.1.0"}
+    assert w.requirements.extensions == {"quanta.math": "0.1.0"}  # demo.constant is an alias
     assert w.nodes[0].version == "1.0.0"

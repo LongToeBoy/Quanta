@@ -4,13 +4,13 @@
   "id": "demo-feedback",
   "name": "Demo: clocked accumulator via a feedback loop",
   "description": "acc[t] = acc[t-1] + 1.5 for 4 virtual ticks. The clock triggers inc and prev in the same tick; prev (a Delay) is the state boundary that makes the cycle legal.",
-  "requirements": {"extensions": {"quanta.demo": "0.1.0", "quanta.timing": "0.1.0"}},
+  "requirements": {"extensions": {"quanta.demo": "0.1.0", "quanta.math": "0.1.0", "quanta.state": "0.1.0", "quanta.timing": "0.1.0"}},
   "settings": {"timing": {"mode": "deterministic"}},
   "nodes": [
     {"id": "clock", "type": "quanta.timing.virtual_clock", "version": "1.0.0", "position": {"x": -260, "y": 100}, "parameters": {"count": 4}},
-    {"id": "inc",   "type": "quanta.demo.constant", "version": "1.0.0", "position": {"x": 0, "y": 0},   "parameters": {"value": 1.5}},
-    {"id": "acc",   "type": "quanta.demo.add",      "version": "1.0.0", "position": {"x": 260, "y": 40}},
-    {"id": "prev",  "type": "quanta.demo.delay",    "version": "1.0.0", "position": {"x": 260, "y": 220}, "parameters": {"initial": 0.0}},
+    {"id": "inc",   "type": "quanta.math.float_constant", "version": "1.0.0", "position": {"x": 0, "y": 0},   "parameters": {"value": 1.5}},
+    {"id": "acc",   "type": "quanta.math.add",      "version": "1.0.0", "position": {"x": 260, "y": 40}},
+    {"id": "prev",  "type": "quanta.state.delay",    "version": "1.0.0", "position": {"x": 260, "y": 220}, "parameters": {"initial": 0.0}},
     {"id": "show",  "type": "quanta.demo.display",  "version": "1.0.0", "position": {"x": 520, "y": 40}, "parameters": {"label": "acc"}}
   ],
   "connections": [

@@ -1,10 +1,23 @@
 <script setup lang="ts">
 import type { ParamDef } from '../types'
+import { ref, watch } from 'vue'
 import CodeEditor from './CodeEditor.vue'
+import { useCatalog } from '../stores/catalog'
 
 const props = defineProps<{ param: ParamDef; value: unknown; isSet: boolean; label?: string }>()
 /** `undefined` means "back to the default". */
 const emit = defineEmits<{ set: [v: unknown]; reset: [] }>()
+const catalog = useCatalog()
+
+// "json" parameters: edited as text, committed only when the text parses.
+const jsonText = ref('')
+const jsonError = ref('')
+watch(() => props.value, (v) => { jsonText.value = v === undefined ? '' : JSON.stringify(v); jsonError.value = '' }, { immediate: true })
+function setJson(raw: string) {
+  jsonText.value = raw
+  if (raw.trim() === '') { jsonError.value = ''; emit('reset'); return }
+  try { const v = JSON.parse(raw); jsonError.value = ''; emit('set', v) } catch (e: any) { jsonError.value = e.message }
+}
 
 function set(raw: unknown) {
   const p = props.param
@@ -30,6 +43,14 @@ function set(raw: unknown) {
     <input v-else-if="param.type === 'int' || param.type === 'float'" type="number" :value="value as number | undefined"
       :min="param.minimum ?? undefined" :max="param.maximum ?? undefined" :step="param.step ?? (param.type === 'int' ? 1 : 'any')"
       @change="set(($event.target as HTMLInputElement).value)" />
+    <select v-else-if="param.type === 'type'" :value="String(value ?? '')" @change="set(($event.target as HTMLSelectElement).value)">
+      <option value="">auto (from connections)</option>
+      <option v-for="t in catalog.types" :key="t.id" :value="t.id">{{ t.display_name }} ({{ t.id }})</option>
+    </select>
+    <template v-else-if="param.type === 'json'">
+      <textarea :value="jsonText" rows="2" spellcheck="false" class="mono" @change="setJson(($event.target as HTMLTextAreaElement).value)" />
+      <span v-if="jsonError" class="err">{{ jsonError }}</span>
+    </template>
     <CodeEditor v-else-if="param.control === 'code'" :model-value="String(value ?? '')" :language="param.language" @update:model-value="set" />
     <textarea v-else-if="param.control === 'textarea' || param.control === 'multiline'" :value="String(value ?? '')" rows="4"
       @change="set(($event.target as HTMLTextAreaElement).value)" />
@@ -43,5 +64,7 @@ function set(raw: unknown) {
 .f input[type=checkbox] { align-self: flex-start; }
 .pname { display: flex; align-items: center; gap: 6px; }
 .live { font-size: 10px; color: var(--ok); border: 1px solid var(--ok); border-radius: 3px; padding: 0 3px; }
+.mono { font-family: var(--mono, monospace); }
+.err { color: var(--bad, #e66); font-size: 11px; }
 .reset { margin-left: auto; font-size: 10px; padding: 0 5px; }
 </style>

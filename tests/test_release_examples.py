@@ -12,7 +12,8 @@ from conftest import ROOT, wf
 
 WORKFLOWS = ROOT / "workflows"
 EXAMPLES = ["demo-arithmetic", "demo-feedback", "demo-realtime-random", "demo-completion-chain", "demo-barrier-sync"]
-TRACKED_EXTENSIONS = {"quanta.demo", "quanta.timing"}
+TRACKED_EXTENSIONS = {"quanta.demo", "quanta.timing", "quanta.math", "quanta.logic", "quanta.state",
+                      "quanta.collections", "quanta.serialization", "quanta.binary"}
 
 # Finite workflows: expected Display texts in order, plus selected final outputs.
 FINITE = {

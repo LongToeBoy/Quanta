@@ -4,16 +4,16 @@
   "id": "demo-barrier-sync",
   "name": "Demo: two virtual clocks synchronized by a Barrier",
   "description": "Clock A ticks every 1.0 s (3 ticks), clock B every 0.5 s (6 ticks). The Barrier fires once both have ticked since its last firing, and only then does sum add the latest index of each clock. Results: 0.0, 2.0, 5.0.",
-  "requirements": {"extensions": {"quanta.demo": "0.1.0", "quanta.timing": "0.1.0"}},
+  "requirements": {"extensions": {"quanta.demo": "0.1.0", "quanta.logic": "0.1.0", "quanta.math": "0.1.0", "quanta.timing": "0.1.0"}},
   "settings": {"timing": {"mode": "deterministic"}},
   "nodes": [
     {"id": "clock_a", "type": "quanta.timing.virtual_clock", "version": "1.0.0", "position": {"x": 0, "y": 0},     "parameters": {"count": 3, "interval": 1.0}},
     {"id": "clock_b", "type": "quanta.timing.virtual_clock", "version": "1.0.0", "position": {"x": 0, "y": 240},   "parameters": {"count": 6, "interval": 0.5}},
-    {"id": "fa",      "type": "quanta.demo.to_float",        "version": "1.0.0", "position": {"x": 260, "y": 0}},
-    {"id": "fb",      "type": "quanta.demo.to_float",        "version": "1.0.0", "position": {"x": 260, "y": 240}},
-    {"id": "sync",    "type": "quanta.timing.barrier",       "version": "1.0.0", "position": {"x": 260, "y": 120}},
-    {"id": "sum",     "type": "quanta.demo.add",             "version": "1.0.0", "position": {"x": 520, "y": 120}},
-    {"id": "pairs",   "type": "quanta.timing.event_counter", "version": "1.0.0", "position": {"x": 520, "y": 280}},
+    {"id": "fa",      "type": "quanta.math.to_float",        "version": "1.0.0", "position": {"x": 260, "y": 0}},
+    {"id": "fb",      "type": "quanta.math.to_float",        "version": "1.0.0", "position": {"x": 260, "y": 240}},
+    {"id": "sync",    "type": "quanta.logic.event_and",       "version": "1.0.0", "position": {"x": 260, "y": 120}},
+    {"id": "sum",     "type": "quanta.math.add",             "version": "1.0.0", "position": {"x": 520, "y": 120}},
+    {"id": "pairs",   "type": "quanta.logic.event_counter", "version": "1.0.0", "position": {"x": 520, "y": 280}},
     {"id": "show",    "type": "quanta.demo.display",         "version": "1.0.0", "position": {"x": 780, "y": 120}, "parameters": {"label": "a+b"}}
   ],
   "connections": [

@@ -44,7 +44,10 @@ frontend (Vue)  ──HTTP/WS──▶  quanta.server (FastAPI)
      If the input type has a `constraint_checker`, it decides. Otherwise every constrained key
      must be declared with an equal value on the output port (`None` or `"*"` means "any").
 * `core.any` outputs do not connect to typed inputs. Nothing converts silently; use explicit
-  conversion nodes (the demo ships `int -> float` as an example).
+  conversion nodes (`quanta.math` ships Int to Float and To Integer).
+* Generic ports (`$T`) are the exception that keeps this usable: validation binds each node
+  instance's type variables from its connections (`graph/generics.py`), so a generic Add fed
+  two `core.int` values has a `core.int` output. See EXTENSION_DEVELOPMENT section 16.
 * Runtime validation of values against port types is on by default and can be switched off
   per run.
 

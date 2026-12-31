@@ -27,8 +27,10 @@ def register(api):
 def test_demo_extension_discovered_and_registered(app):
     rec = app.extensions.records["quanta.demo"]
     assert rec.status == "loaded", rec.error
-    assert "quanta.demo.add" in app.nodes
-    assert app.nodes.owner("quanta.demo.add") == "quanta.demo"
+    assert "quanta.demo.display" in app.nodes
+    assert app.nodes.owner("quanta.demo.display") == "quanta.demo"
+    # the demo arithmetic nodes moved to quanta-math; their old ids remain as aliases
+    assert app.nodes.canonical("quanta.demo.add") == "quanta.math.add"
 
 
 def test_third_party_extension_adds_nodes_and_types(tmp_path):

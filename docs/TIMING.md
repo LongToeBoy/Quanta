@@ -70,8 +70,9 @@ Clock.tick --event--> A.@exec
 
 To sample the latest result on another clock instead, connect that clock to `B.@exec`.
 To control publication independently, connect another event to `A.@publish`. `B` sees the
-new value only after publication. A Barrier node can combine arrivals from two clocks before
-triggering downstream work; it does not imply that their timestamps or ticks match.
+new value only after publication. An Event AND node (`quanta.logic`, formerly the timing Barrier)
+can combine arrivals from two clocks before triggering downstream work; it does not imply that
+their timestamps or ticks match (see section 12).
 
 ## 3. When a node is busy
 
@@ -131,7 +132,9 @@ committed like an activation: data first, then events. A source's `@done` fires 
   external-event clocks are realtime sources.
 
 Clocks are ordinary nodes shipped by an ordinary extension (`quanta.timing`): Virtual Clock,
-Realtime Clock, Manual Trigger, Divider, Barrier, Gate, Counter. A tick is just an event with a
+Realtime Clock, Manual Trigger and Divider. Event combination and routing (Event AND, Event OR,
+Gate, Router, Event Counter, Debounce) live in `quanta.logic`; the old `quanta.timing.barrier`,
+`.gate`, `.event_counter` and `.sample` identifiers still load, as aliases. A tick is just an event with a
 `tick` index; no tick maps to a fixed amount of physical time. Several clocks in one workflow are
 independent domains.
 
@@ -220,7 +223,7 @@ consumers with `@exec` or event inputs, keep the slot alive.
 ## 9. Cycles
 
 * A data cycle needs a `state_boundary` node: a node whose data inputs never cause an activation
-  in the same instant. The demo Delay is one: it has `auto = "never"`, and each `@exec` publishes
+  in the same instant. The Delay node (`quanta.state.delay`, formerly `quanta.demo.delay`) is one: it has `auto = "never"`, and each `@exec` publishes
   the value it latched, which is the loop's previous result (see `workflows/demo-feedback.json`). Without one, validation reports `instantaneous_cycle`
   as an error. A node is a boundary only while its effective `auto` is `never`: overriding
   `timing.auto` on a Delay removes the boundary, and validation reports the cycle.
@@ -256,3 +259,30 @@ compilation, so everything in this document applies to the flat graph:
   boundary.
 * Observability uses flat ids (`<instance>/<inner>`). The editor aggregates them on the
   collapsed node: combined state, total executions and failures.
+
+## 12. Multi-event synchronization and buffer policies
+
+The engine never merges, aligns or drops events on its own. Synchronization and buffering are
+ordinary nodes, so the policy is always visible in the graph:
+
+* **Event AND** (`quanta.logic.event_and`) fires once every input has received an event since
+  its last firing. The payload maps each input to its latest payload. A second event on the
+  same input before the others arrive replaces the first and is counted as `extra`. The output
+  keeps the clock domain and tick only when all inputs carry the same ones; otherwise it has
+  none. Arrival is the only condition: Event AND does not compare timestamps.
+* **Event OR** forwards every event from any input. **Event Counter**, **Event Debounce**,
+  **Conditional Event Gate** and **Event Router** count, thin, gate and route events.
+* **Sample and Hold** and **Register** (`quanta.state`) latch data on an event, which is the usual way to read a value produced on one clock from another clock.
+* **FIFO Queue** and **LIFO Stack** take `capacity`, `overflow` (`drop_oldest`,
+  `drop_newest` or `error`) and `underflow` (`ignore` or `error`). Every discarded item is
+  counted, and the counters appear in the runtime inspector.
+* **Rolling (Ring) Buffer** keeps the last `capacity` values and publishes the window after
+  every value, once full, or only on `read`. **Batch Collector** publishes non-overlapping
+  batches and never drops. **Rate Limiter** drops values that arrive within `interval` and
+  counts them; it uses value timestamps, which are virtual in simulated runs.
+
+Within one activation, these nodes take a new data value before handling the event that
+arrived with it. A value pushed and popped in the same activation is therefore popped, not
+lost, and an accumulator reset in the same activation as a new value restarts from `initial`
+and then adds that value. A latched input counts as new only when its sequence number changed
+since the previous activation.

@@ -4,12 +4,12 @@
   "id": "demo-realtime-random",
   "name": "Demo: continuous realtime clock driving a seeded random source",
   "description": "A 20 Hz realtime clock triggers a seeded Random node until the run is cancelled. Clock rate and the random bounds are runtime-mutable, so they can be changed while the run is live.",
-  "requirements": {"extensions": {"quanta.demo": "0.1.0", "quanta.timing": "0.1.0"}},
+  "requirements": {"extensions": {"quanta.demo": "0.1.0", "quanta.logic": "0.1.0", "quanta.timing": "0.1.0"}},
   "settings": {"timing": {"mode": "realtime"}},
   "nodes": [
     {"id": "clock", "type": "quanta.timing.realtime_clock", "version": "1.0.0", "position": {"x": 0, "y": 80},   "parameters": {"rate": 20.0, "count": 0, "missed": "skip"}},
     {"id": "rng",   "type": "quanta.demo.random",           "version": "1.0.0", "position": {"x": 260, "y": 0},  "parameters": {"seed": 42, "minimum": 0.0, "maximum": 1.0}},
-    {"id": "ticks", "type": "quanta.timing.event_counter",  "version": "1.0.0", "position": {"x": 260, "y": 200}},
+    {"id": "ticks", "type": "quanta.logic.event_counter",  "version": "1.0.0", "position": {"x": 260, "y": 200}},
     {"id": "show",  "type": "quanta.demo.display",          "version": "1.0.0", "position": {"x": 520, "y": 0},  "parameters": {"label": "rng"}}
   ],
   "connections": [

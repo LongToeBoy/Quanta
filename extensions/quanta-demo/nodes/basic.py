@@ -166,4 +166,6 @@ class Random(Node):
         return {"value": lo + self._rng.random() * (hi - lo)}
 
 
-ALL_NODES = [Constant, Add, Multiply, ToFloat, Display, Counter, Delay, Wait, Fail, Random]
+# Constant, Add, Multiply, ToFloat, Counter and Delay moved to quanta-math and
+# quanta-state, which register the old identifiers as aliases.
+ALL_NODES = [Display, Wait, Fail, Random]

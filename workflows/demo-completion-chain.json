@@ -4,16 +4,16 @@
   "id": "demo-completion-chain",
   "name": "Demo: completion chain (@done -> @exec)",
   "description": "Each stage runs only when the previous one has published: count -> to_float -> x10 -> show, for 3 virtual ticks. Results: 0.0, 10.0, 20.0.",
-  "requirements": {"extensions": {"quanta.demo": "0.1.0", "quanta.timing": "0.1.0"}},
+  "requirements": {"extensions": {"quanta.demo": "0.1.0", "quanta.logic": "0.1.0", "quanta.math": "0.1.0", "quanta.state": "0.1.0", "quanta.timing": "0.1.0"}},
   "settings": {"timing": {"mode": "deterministic"}},
   "nodes": [
     {"id": "clock", "type": "quanta.timing.virtual_clock", "version": "1.0.0", "position": {"x": -260, "y": 80}, "parameters": {"count": 3}},
-    {"id": "count", "type": "quanta.demo.counter",         "version": "1.0.0", "position": {"x": 0, "y": 80}},
-    {"id": "conv",  "type": "quanta.demo.to_float",        "version": "1.0.0", "position": {"x": 260, "y": 80}},
-    {"id": "ten",   "type": "quanta.demo.constant",        "version": "1.0.0", "position": {"x": 260, "y": 240}, "parameters": {"value": 10.0}},
-    {"id": "scale", "type": "quanta.demo.multiply",        "version": "1.0.0", "position": {"x": 520, "y": 80}},
+    {"id": "count", "type": "quanta.state.counter",         "version": "1.0.0", "position": {"x": 0, "y": 80}},
+    {"id": "conv",  "type": "quanta.math.to_float",        "version": "1.0.0", "position": {"x": 260, "y": 80}},
+    {"id": "ten",   "type": "quanta.math.float_constant",        "version": "1.0.0", "position": {"x": 260, "y": 240}, "parameters": {"value": 10.0}},
+    {"id": "scale", "type": "quanta.math.multiply",        "version": "1.0.0", "position": {"x": 520, "y": 80}},
     {"id": "show",  "type": "quanta.demo.display",         "version": "1.0.0", "position": {"x": 780, "y": 80}, "parameters": {"label": "x10"}},
-    {"id": "done",  "type": "quanta.timing.event_counter", "version": "1.0.0", "position": {"x": 780, "y": 240}}
+    {"id": "done",  "type": "quanta.logic.event_counter", "version": "1.0.0", "position": {"x": 780, "y": 240}}
   ],
   "connections": [
     {"id": "e1", "source": {"node": "clock", "port": "tick"},   "target": {"node": "count", "port": "@exec"}},

@@ -33,7 +33,7 @@ Open these files from **Open workflow**:
 | `demo-arithmetic.json` | Automatic dataflow computes `(2 + 3) * 4` and displays `20.0`. |
 | `demo-realtime-random.json` | A realtime clock drives a seeded random source. Change the generator's live bounds or the clock rate while it runs, then click **Cancel**. |
 | `demo-completion-chain.json` | A publication sends `@done` to a downstream `@exec`. Compare the separate data and event wires. |
-| `demo-barrier-sync.json` | Two virtual clocks feed a Barrier, which waits for a tick from each before triggering the sum. |
+| `demo-barrier-sync.json` | Two virtual clocks feed an Event AND, which waits for a tick from each before triggering the sum. |
 | `demo-feedback.json` | A Delay holds the previous result across four virtual ticks. Display logs `1.5`, `3.0`, `4.5`, then `6.0`. |
 | `example-http-price-feed.json` | A **Price Feed** subgraph: a String builds a URL, a realtime clock triggers an HTTP request, Python Code extracts `price`, and Display shows it. Point the URL at a server that returns JSON with a `price` field; otherwise each request is counted as a failure. The code must be trusted before it runs. |
 

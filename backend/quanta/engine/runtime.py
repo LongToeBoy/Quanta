@@ -153,6 +153,7 @@ class Engine:
         self.listeners: list[Listener] = list(listeners or [])
 
     def prepare(self, workflow: Workflow, **options: Any) -> "Run":
+        self.nodes.normalize(workflow)  # aliased (renamed) node types -> current ids
         return Run(self, workflow, RunOptions(**options))
 
     async def run(self, workflow: Workflow, **options: Any) -> RunResult:
@@ -263,9 +264,11 @@ class Run:
         if self.mode not in ("deterministic", "realtime"):
             raise ValueError(f"unknown mode '{self.mode}'")
         self.rt: dict[str, _NodeRT] = {}
+        from quanta.graph.generics import resolve_classes
+        resolved_classes = resolve_classes(workflow, engine.nodes, engine.types).classes
         for order, nid in enumerate(self.active):
             cfg = by_id[nid]
-            cls = engine.nodes.instance_class(cfg)
+            cls = resolved_classes.get(nid)
             assert cls is not None
             if self.mode == "deterministic" and cls.is_source() and cls.time_domain != "virtual" and not cfg.disabled:
                 raise WorkflowInvalid(report, f"'{nid}' is a realtime source and cannot run in deterministic mode")

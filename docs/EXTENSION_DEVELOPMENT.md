@@ -1338,6 +1338,7 @@ Import only these names from `quanta.sdk`:
 | `Input`, `Output`, `EventInput`, `EventOutput` | port declarations |
 | `Parameter`, `ParameterError` | parameter declaration and its validation error |
 | `TypeDef` | type definition |
+| `TypeVar` | generic port type variable (`$T` port types), see section 16 |
 | `Event`, `Meta`, `FileRef` | event value, value metadata, file reference (the `core.file` value) |
 | `ExtensionAPI` | the object passed to `register(api)` |
 | `ActivationContext`, `ExecutionContext`, `SourceContext` | hook contexts (`ExecutionContext` is an alias of `ActivationContext`) |
@@ -1412,3 +1413,81 @@ shows a code editor for it.
 `structural = True` marks subgraph structure (`core.subgraph`, `core.group_input`,
 `core.group_output`). These are defined by the core, flattened away before compilation and
 never executed. Extensions must not set it.
+
+## 16. Generic ports, aliases and JSON parameters
+
+### 16.1 Type variables
+
+A node that works on values of any one type (a list item, a buffered value, a selected branch)
+declares a type variable instead of falling back to `core.any`:
+
+```python
+from quanta.sdk import Input, Node, Output, Parameter, TypeVar
+
+class First(Node):
+    """The first item of a list."""
+    identifier = "acme.first"
+    type_vars = {"T": TypeVar(bound="core.any", parameter="item_type",
+                              description="type of the list items")}
+    inputs = {"list": Input("core.list")}
+    outputs = {"item": Output("$T")}
+    parameters = {"item_type": Parameter("type", default="")}
+
+    def process(self, inputs, ctx):
+        return {"item": inputs["list"][0]}
+```
+
+* A port type `"$T"` refers to `type_vars["T"]`. Several ports may share one variable.
+* `TypeVar(bound, parameter=, description=)`: `bound` (default `core.any`) is the widest
+  type the variable may take; `parameter` names an optional `type` parameter that pins it;
+  `description` is shown in the editor.
+* `describe()` lists the variables under `type_vars` (name, bound, parameter, description).
+
+### 16.2 Binding rules
+
+Validation binds every variable separately for each node instance, in this order:
+
+* A `type` parameter that is set to a registered type wins. An empty value or `"auto"` means
+  infer.
+* Forward: the types of the outputs connected to the `$T` inputs are joined to their nearest
+  common ancestor (`core.int` and `core.float` give `core.number`).
+* Backward: when no input decides, the types of the inputs that the `$T` outputs feed decide;
+  the most specific one is used.
+* Two passes: the first uses only concrete evidence; the second keeps those results and lets
+  variables that are still unbound learn from their neighbours' bounds. Chains and feedback
+  loops of generic nodes therefore keep the concrete type instead of widening.
+* A variable with no evidence takes its bound.
+* A result outside the bound is a `type_variable` error on the node.
+
+After binding, the node is checked exactly like a node declared with those concrete types,
+and the engine validates the produced values against them. Nothing is converted. The
+validation report lists the resolved types under `port_types` (keys `in:<port>` and
+`out:<port>`), which the editor shows on the ports.
+
+`Node.bind(bindings)` returns the cached subclass with `$T` replaced, for example
+`First.bind({"T": "core.int"})`; missing variables take their bound. Use it in tests to check
+a node with a concrete type.
+
+### 16.3 Aliases and migration
+
+When a node moves to another extension or gets a new identifier, keep old workflows loading:
+
+* List the old identifiers in `aliases = ("acme.old_first",)` on the new class.
+* Every load path (editor, server, CLI, headless API) normalizes the workflow: aliased types
+  are rewritten to the current identifier, including inside subgraph definitions, and
+  requirements on extensions that are no longer used and not installed are dropped.
+* Override the class method `migrate(old_type, parameters)` to translate parameters. The
+  default returns them unchanged. Raising `ParameterError` leaves the instance as it was, and
+  validation reports `migration_failed`.
+* Port names must stay the same, since connections refer to them.
+* A registered identifier always wins over an alias of the same name.
+  `app.nodes.canonical(identifier)` and `app.nodes.aliases()` expose the mapping.
+
+### 16.4 JSON and type parameters
+
+* `Parameter("json", default=...)` holds any JSON value: null, booleans, numbers, strings,
+  lists and objects. The editor shows a JSON text area. Serialized values are limited to
+  `JSON_LIMIT` (1,000,000 characters), object keys must be strings, and the node receives a
+  plain copy, so mutating it does not change the stored parameter.
+* `Parameter("type", default="")` holds a registered type id. The editor offers the
+  registered types; empty or `"auto"` means infer when the parameter pins a type variable.

@@ -26,7 +26,7 @@ export interface Issue {
   severity: 'error' | 'warning'; code: string; message: string; node?: string | null; connection?: string | null
   port?: string | null; path?: string | null; subgraph?: string | null
 }
-export interface Report { ok: boolean; issues: Issue[] }
+export interface Report { ok: boolean; issues: Issue[]; port_types?: Record<string, Record<string, string>> }
 export interface NodeInstance {
   id: string; type: string; version?: string | null; title?: string | null; position: { x: number; y: number }
   parameters: Record<string, unknown>; disabled?: boolean; timing?: Record<string, unknown>

@@ -5,7 +5,9 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
-PARAMETER_TYPES = frozenset({"float", "int", "bool", "string", "text", "choice", "file", "directory", "secret"})
+PARAMETER_TYPES = frozenset({"float", "int", "bool", "string", "text", "choice", "file", "directory", "secret",
+                             "json", "type"})
+JSON_LIMIT = 1_000_000  # characters of serialized JSON in one parameter
 
 
 class ParameterError(ValueError):
@@ -120,6 +122,25 @@ class Parameter:
         elif t == "choice":
             if value not in self.choices:
                 raise ParameterError(f"{value!r} is not one of {list(self.choices)}")
+        elif t == "json":
+            import json
+            try:
+                text = json.dumps(value, allow_nan=False)
+            except (TypeError, ValueError) as exc:
+                raise ParameterError(f"expected a JSON value: {exc}") from None
+            if len(text) > JSON_LIMIT:
+                raise ParameterError(f"JSON value is larger than {JSON_LIMIT} characters")
+            stack = [value]
+            while stack:  # json.dumps silently turns int/float/bool/None keys into strings
+                v = stack.pop()
+                if isinstance(v, dict):
+                    bad = next((k for k in v if not isinstance(k, str)), None)
+                    if bad is not None:
+                        raise ParameterError(f"expected a JSON value: object key {bad!r} is not a string")
+                    stack.extend(v.values())
+                elif isinstance(v, (list, tuple)):
+                    stack.extend(v)
+            return json.loads(text)  # a plain copy: lists, dicts, str, int, float, bool, None
         elif not isinstance(value, str):
             raise ParameterError(f"expected a string, got {type(value).__name__}")
         if t in ("float", "int"):

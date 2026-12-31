@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from quanta.graph.issues import Issue
 from quanta.graph.model import Connection, Workflow
 from quanta.registry.nodes import NodeRegistry
+from quanta.sdk.generics import ANY, var_name
 from quanta.sdk.node import Node
 from quanta.sdk.ports import AUTO_POLICIES, BUSY_POLICIES, CONTROL_INPUTS, CONTROL_OUTPUTS, ParameterError
 from quanta.types.registry import TypeRegistry
@@ -17,6 +18,8 @@ MODES = ("auto", "deterministic", "realtime")
 @dataclass
 class ValidationReport:
     issues: list[Issue] = field(default_factory=list)
+    # Generic nodes: flat node id -> {"in:<port>"/"out:<port>": resolved type}.
+    port_types: dict[str, dict[str, str]] = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
@@ -32,7 +35,7 @@ class ValidationReport:
         return {i.code for i in self.issues}
 
     def to_dict(self) -> dict:
-        return {"ok": self.ok, "issues": [asdict(i) for i in self.issues]}
+        return {"ok": self.ok, "issues": [asdict(i) for i in self.issues], "port_types": self.port_types}
 
 
 def port_kind(cls: type[Node], name: str, direction: str) -> str | None:
@@ -59,6 +62,19 @@ def check_ports(src: type[Node], source_port: str, dst: type[Node], target_port:
     if sk == "event":
         return None
     out, inp = src.outputs[source_port], dst.inputs[target_port]
+    ov, iv = var_name(out.type), var_name(inp.type)
+    if ov or iv:
+        # Unbound type variable (checking without the rest of the workflow): accept anything the
+        # variable's bound allows; validation of the whole workflow binds it and checks again.
+        ob = src.type_vars[ov].bound if ov else out.type
+        ib = dst.type_vars[iv].bound if iv else inp.type
+        if ov and not iv:
+            return None if (ib == ANY or ob == ANY or types.check(ib, ob) is None or types.check(ob, ib) is None) \
+                else f"type variable bound '{ob}' is not compatible with '{ib}'"
+        if iv and not ov:
+            return types.check(out.type, ib)
+        return None if (ob == ANY or ib == ANY or types.check(ob, ib) is None or types.check(ib, ob) is None) \
+            else f"type variable bounds '{ob}' and '{ib}' are not compatible"
     return types.check(out.type, inp.type, out.constraints, inp.constraints)
 
 
@@ -160,8 +176,11 @@ def validate_workflow(workflow: Workflow, nodes: NodeRegistry, types: TypeRegist
 
 
 def _validate_flat(workflow: Workflow, nodes: NodeRegistry, types: TypeRegistry) -> ValidationReport:
+    from quanta.graph.generics import resolve_classes
     rep = ValidationReport()
     add = rep.issues.append
+    resolution = resolve_classes(workflow, nodes, types)
+    rep.port_types = resolution.port_types()
 
     seen: set[str] = set()
     classes: dict[str, type[Node]] = {}
@@ -171,6 +190,10 @@ def _validate_flat(workflow: Workflow, nodes: NodeRegistry, types: TypeRegistry)
             add(Issue("error", "duplicate_node_id", f"duplicate node id '{inst.id}'", node=inst.id))
         seen.add(inst.id)
         cls, ierrs = nodes.resolve(inst)
+        if cls is not None and cls.type_vars:  # generic: use the workflow-wide binding
+            rc = resolution.classes.get(inst.id)
+            if rc is not None and rc.identifier == cls.identifier:  # not a duplicate id's other node
+                cls = rc
         if cls is not None:
             classes[inst.id] = cls
             resolved.append((inst, cls))
@@ -182,7 +205,13 @@ def _validate_flat(workflow: Workflow, nodes: NodeRegistry, types: TypeRegistry)
             hint = f" (provided by extension '{ext}')" if ext else ""
             add(Issue("error", "missing_definition", f"node type '{inst.type}' is not installed{hint}", node=inst.id))
             continue
-        if inst.version and inst.version != cls.version:
+        if nodes.canonical(inst.type) != inst.type:  # an alias that normalize() could not migrate
+            try:
+                cls.migrate(inst.type, dict(inst.parameters))
+            except ParameterError as exc:
+                add(Issue("error", "migration_failed",
+                          f"'{inst.type}' is now '{cls.identifier}' but cannot be migrated: {exc}", node=inst.id))
+        elif inst.version and inst.version != cls.version:
             add(Issue("warning", "version_mismatch",
                       f"saved with '{inst.type}' {inst.version}, installed {cls.version}", node=inst.id))
         for name in inst.parameters:
@@ -206,6 +235,7 @@ def _validate_flat(workflow: Workflow, nodes: NodeRegistry, types: TypeRegistry)
             add(Issue("error", "invalid_timing",
                       f"'{inst.type}' is not concurrent_safe, so busy='parallel' is not allowed", node=inst.id))
 
+    rep.issues.extend(resolution.issues)
     mode = (workflow.settings.get("timing") or {}).get("mode", "auto")
     if mode not in MODES:
         add(Issue("error", "invalid_timing", f"settings.timing.mode must be one of {list(MODES)}"))

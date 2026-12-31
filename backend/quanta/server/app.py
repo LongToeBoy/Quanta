@@ -200,9 +200,11 @@ def create_app(quanta: Quanta, workflows_dir: Path, static_dir: Path | None = No
 
     def parse(data: dict):
         try:
-            return workflow_from_dict(data)
+            w = workflow_from_dict(data)
         except (WorkflowFormatError, ValueError) as exc:
             raise HTTPException(422, str(exc)) from None
+        quanta.nodes.normalize(w)
+        return w
 
     @app.get("/api/health")
     def health():
@@ -341,6 +343,7 @@ def create_app(quanta: Quanta, workflows_dir: Path, static_dir: Path | None = No
             w = load_workflow(p)
         except WorkflowFormatError as exc:
             raise HTTPException(422, str(exc)) from None
+        quanta.nodes.normalize(w)
         return {"workflow": w.model_dump(mode="json"), "validation": quanta.validate(w).to_dict()}
 
     @app.put("/api/workflows/{name}")

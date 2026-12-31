@@ -110,4 +110,6 @@ class Sample(Node):
         return {"value": inputs["value"]}
 
 
-COORDINATION_NODES = [Divider, Barrier, Gate, EventCounter, Sample]
+# Barrier, Gate, EventCounter and Sample moved to quanta-logic and quanta-state,
+# which register the old identifiers as aliases.
+COORDINATION_NODES = [Divider]

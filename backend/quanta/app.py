@@ -59,6 +59,7 @@ class Quanta:
         return self.extensions.load_all()
 
     def validate(self, workflow: Workflow) -> ValidationReport:
+        self.nodes.normalize(workflow)  # aliased (renamed) node types -> current ids
         return validate_workflow(workflow, self.nodes, self.types)
 
     def untrusted_code(self, workflow: Workflow) -> list[str]:

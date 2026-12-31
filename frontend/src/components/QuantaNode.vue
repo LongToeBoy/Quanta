@@ -26,13 +26,22 @@ const showTiming = ref(false)
 
 interface Port { name: string; label: string; kind: 'data' | 'event' | 'control'; color?: string; title: string; optional?: boolean }
 
+// Generic ports ("$T") show the type validation resolved for this instance.
+function resolved(side: 'in' | 'out', p: { name: string; type?: string }): string | undefined {
+  return workflow.report.port_types?.[key.value]?.[`${side}:${p.name}`] ?? p.type
+}
+function typeLabel(side: 'in' | 'out', p: { name: string; type?: string }): string {
+  const t = resolved(side, p) ?? ''
+  const name = catalog.typeById.get(t)?.display_name ?? t
+  return p.type?.startsWith('$') ? `${name} (${p.type})` : name
+}
 const dataIn = computed<Port[]>(() => ports.value.inputs.map((p) => ({
-  name: p.name, label: p.display_name || p.name, kind: 'data', color: catalog.color(p.type), optional: p.optional,
-  title: `${p.name}: ${catalog.typeById.get(p.type ?? '')?.display_name ?? p.type}${p.optional ? ' (optional)' : ''}${p.description ? `\n${p.description}` : ''}`,
+  name: p.name, label: p.display_name || p.name, kind: 'data', color: catalog.color(resolved('in', p)), optional: p.optional,
+  title: `${p.name}: ${typeLabel('in', p)}${p.optional ? ' (optional)' : ''}${p.description ? `\n${p.description}` : ''}`,
 })))
 const dataOut = computed<Port[]>(() => ports.value.outputs.map((p) => ({
-  name: p.name, label: p.display_name || p.name, kind: 'data', color: catalog.color(p.type),
-  title: `${p.name}: ${catalog.typeById.get(p.type ?? '')?.display_name ?? p.type}${p.description ? `\n${p.description}` : ''}`,
+  name: p.name, label: p.display_name || p.name, kind: 'data', color: catalog.color(resolved('out', p)),
+  title: `${p.name}: ${typeLabel('out', p)}${p.description ? `\n${p.description}` : ''}`,
 })))
 const hiddenControls = computed(() => {
   if (structural.value) return 0

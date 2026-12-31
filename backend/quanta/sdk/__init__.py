@@ -1,4 +1,5 @@
 """Public SDK for QUANTA extension authors. Import only from here."""
+from quanta.sdk.generics import TypeVar
 from quanta.sdk.interface import InterfaceError, PortSpec, parse_interface
 from quanta.sdk.node import Node, NodeError
 from quanta.sdk.ports import EventInput, EventOutput, Input, Output, Parameter, ParameterError
@@ -11,4 +12,4 @@ ExecutionContext = ActivationContext
 
 __all__ = ["Node", "NodeError", "Input", "Output", "EventInput", "EventOutput", "Parameter", "ParameterError",
            "TypeDef", "Event", "FileRef", "Meta", "ExtensionAPI", "ActivationContext", "SourceContext",
-           "ExecutionContext", "PortSpec", "InterfaceError", "parse_interface"]
+           "ExecutionContext", "PortSpec", "InterfaceError", "parse_interface", "TypeVar"]

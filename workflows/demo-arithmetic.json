@@ -3,13 +3,13 @@
   "schema_version": 1,
   "id": "demo-arithmetic",
   "name": "Demo: (2 + 3) * 4",
-  "requirements": {"extensions": {"quanta.demo": "0.1.0"}},
+  "requirements": {"extensions": {"quanta.demo": "0.1.0", "quanta.math": "0.1.0"}},
   "nodes": [
-    {"id": "two",   "type": "quanta.demo.constant", "version": "1.0.0", "position": {"x": 0, "y": 0},   "parameters": {"value": 2.0}},
-    {"id": "three", "type": "quanta.demo.constant", "version": "1.0.0", "position": {"x": 0, "y": 120}, "parameters": {"value": 3.0}},
-    {"id": "four",  "type": "quanta.demo.constant", "version": "1.0.0", "position": {"x": 0, "y": 240}, "parameters": {"value": 4.0}},
-    {"id": "sum",   "type": "quanta.demo.add",      "version": "1.0.0", "position": {"x": 260, "y": 60}},
-    {"id": "prod",  "type": "quanta.demo.multiply", "version": "1.0.0", "position": {"x": 520, "y": 140}},
+    {"id": "two",   "type": "quanta.math.float_constant", "version": "1.0.0", "position": {"x": 0, "y": 0},   "parameters": {"value": 2.0}},
+    {"id": "three", "type": "quanta.math.float_constant", "version": "1.0.0", "position": {"x": 0, "y": 120}, "parameters": {"value": 3.0}},
+    {"id": "four",  "type": "quanta.math.float_constant", "version": "1.0.0", "position": {"x": 0, "y": 240}, "parameters": {"value": 4.0}},
+    {"id": "sum",   "type": "quanta.math.add",      "version": "1.0.0", "position": {"x": 260, "y": 60}},
+    {"id": "prod",  "type": "quanta.math.multiply", "version": "1.0.0", "position": {"x": 520, "y": 140}},
     {"id": "show",  "type": "quanta.demo.display",  "version": "1.0.0", "position": {"x": 780, "y": 140}, "parameters": {"label": "result"}}
   ],
   "connections": [

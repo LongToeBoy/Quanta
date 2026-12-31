@@ -249,13 +249,27 @@ def port_info(w: Workflow, container: str | None, inst: NodeInstance | None, por
     cls = nodes.instance_class(inst) if nodes is not None else None
     if cls is None:
         return None, None
+    def concrete(t: str) -> str:
+        return cls.type_vars[t[1:]].bound if t.startswith("$") and t[1:] in cls.type_vars else t
     if side == "out":
         if port in cls.outputs:
-            return "data", cls.outputs[port].type
+            return "data", concrete(cls.outputs[port].type)
         return ("event", None) if port in cls.event_outputs else (None, None)
     if port in cls.inputs:
-        return "data", cls.inputs[port].type
+        return "data", concrete(cls.inputs[port].type)
     return ("event", None) if port in cls.event_inputs else (None, None)
+
+
+def _generic_bound(inst: NodeInstance | None, port: str, side: str, nodes) -> str | None:
+    """The bound of a node port declared with a type variable (``$T``), else None."""
+    if inst is None or nodes is None or inst.type in (SUBGRAPH, GROUP_INPUT, GROUP_OUTPUT):
+        return None
+    cls = nodes.instance_class(inst)
+    if cls is None or not cls.type_vars:
+        return None
+    decl = (cls.outputs if side == "out" else cls.inputs).get(port)
+    t = decl.type if decl is not None else ""
+    return cls.type_vars[t[1:]].bound if t.startswith("$") and t[1:] in cls.type_vars else None
 
 
 def _all_graphs(w: Workflow):
@@ -313,6 +327,13 @@ def convert_to_subgraph(workflow: Workflow, node_ids: list[str], nodes=None, *, 
         kind, typ = port_info(w, container, by_id.get(s), sp, "out", nodes)
         if kind is None:
             kind, typ = port_info(w, container, by_id.get(cs[0].target.node), cs[0].target.port, "in", nodes)
+        elif kind == "data" and typ in (None, "core.any"):
+            # an untyped (e.g. still-generic) producer: the inner consumers say more
+            for c in cs:
+                k2, t2 = port_info(w, container, by_id.get(c.target.node), c.target.port, "in", nodes)
+                if k2 == "data" and t2 not in (None, "core.any"):
+                    typ = t2
+                    break
         rec = {"id": f"in_{nm}", "name": nm, "kind": kind or "data", "direction": "in"}
         if rec["kind"] == "data":
             rec["type"] = typ or "core.any"
@@ -498,7 +519,12 @@ def apply_subgraph_interface(workflow: Workflow, def_id: str, interface: list[di
             okind, otype = port_info(w, container, by.get(conn.target.node), conn.target.port, "in", nodes)
             src_t, dst_t = spec.type, otype
         if okind == "data" and src_t and dst_t:
+            other = conn.source if port_ref is conn.target else conn.target
+            bound = _generic_bound(by.get(other.node), other.port, "out" if port_ref is conn.target else "in", nodes)
+            # a generic port can bind to the new type when that type fits under its bound
             reason = types.check(src_t, dst_t, {}, {})
+            if reason and bound is not None and types.check(spec.type, bound, {}, {}) is None:
+                reason = None
             if reason:
                 conflicts.append({"connection": conn.key, "port": port_ref.port, "reason": "retyped",
                                   "message": reason})

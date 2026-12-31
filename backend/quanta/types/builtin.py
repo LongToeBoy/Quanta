@@ -14,8 +14,10 @@ def _is_int(v) -> bool:
 BUILTIN_TYPES = [
     TypeDef("core.any", "Any", "#bdbdbd", "Accepts any value. Only usable as an input.", validator=lambda v: True),
     TypeDef("core.bool", "Boolean", "#e57373", validator=lambda v: isinstance(v, bool)),
-    TypeDef("core.int", "Integer", "#4db6ac", validator=_is_int),
-    TypeDef("core.float", "Float", "#64b5f6", validator=lambda v: isinstance(v, float)),
+    TypeDef("core.number", "Number", "#5c9fd6", "An integer or a float. Accepts both; never converts.",
+            validator=lambda v: _is_int(v) or isinstance(v, float)),
+    TypeDef("core.int", "Integer", "#4db6ac", parent="core.number", validator=_is_int),
+    TypeDef("core.float", "Float", "#64b5f6", parent="core.number", validator=lambda v: isinstance(v, float)),
     TypeDef("core.string", "String", "#aed581", validator=lambda v: isinstance(v, str)),
     TypeDef("core.bytes", "Bytes", "#a1887f", validator=lambda v: isinstance(v, (bytes, bytearray, memoryview))),
     TypeDef("core.list", "List", "#ffb74d", validator=lambda v: isinstance(v, (list, tuple))),
