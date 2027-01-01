@@ -79,3 +79,6 @@ Thumbs.db
 *.tmp
 *.bak
 *.log
+
+# Local backlog of future ideas (not implemented until asked)
+/IDEAS.md
