@@ -48,6 +48,10 @@ node_modules/
 !/extensions/quanta-video/
 !/extensions/quanta-time/
 !/extensions/quanta-recording/
+!/extensions/quanta-parquet/
+!/extensions/quanta-market-data/
+!/extensions/quanta-market-features/
+!/extensions/quanta-torch/
 !/extensions/quanta-visualization/
 !/extensions/quanta-controls/
 /workflows/*

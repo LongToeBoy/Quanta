@@ -1,0 +1,12 @@
+[extension]
+id = "quanta.parquet"
+name = "QUANTA Parquet"
+version = "0.1.0"
+author = "QUANTA"
+description = "Apache Arrow and Parquet: Arrow Table, Record Batch and Schema types; Parquet File Information (metadata and column statistics without reading data), Reader, Batch Reader (bounded memory, explicit or continuous), Dataset Reader (partitioned directories, predicate and partition pruning) and Writer (file, incremental and partitioned dataset); table column select, rename, filter, slice, sort and concatenate; conversions to and from NumPy and Python records; schema and preview. Domain independent."
+license = "MIT"
+repository = ""
+quanta = ">=0.1,<0.2"
+entry = "__init__:register"
+python_dependencies = ["pyarrow", "numpy"]
+capabilities = ["filesystem"]
