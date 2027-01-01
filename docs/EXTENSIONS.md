@@ -22,7 +22,7 @@ operating systems have not been verified; see [manual tests with real hardware](
 **Aliases.** Nodes that were merged into a more general extension keep their old identifiers as
 aliases, so existing workflows load unchanged; the alias is listed next to the node it resolves to.
 
-Generated from the loaded registry: 24 bundled extensions, 342 nodes, 19 custom data types.
+Generated from the loaded registry: 25 bundled extensions, 402 nodes, 26 custom data types.
 
 | Extension | Nodes | Types | Python dependencies | Capabilities |
 |---|---|---|---|---|
@@ -47,6 +47,7 @@ Generated from the loaded registry: 24 bundled extensions, 342 nodes, 19 custom 
 | [`quanta.string`](#quantastring) | 22 | 0 | none | - |
 | [`quanta.time`](#quantatime) | 8 | 0 | none | - |
 | [`quanta.timing`](#quantatiming) | 6 | 0 | none | - |
+| [`quanta.torch`](#quantatorch) | 60 | 7 | `torch`, `numpy>=1.24` | filesystem, hardware |
 | [`quanta.usb`](#quantausb) | 13 | 2 | none | hardware |
 | [`quanta.video`](#quantavideo) | 11 | 2 | `numpy>=1.24`, `opencv-python-headless>=4.8` | hardware |
 | [`quanta.visualization`](#quantavisualization) | 15 | 0 | `numpy>=1.24` | - |
@@ -628,6 +629,79 @@ Version 0.1.0; folder `extensions/quanta-timing/`.
 | `quanta.timing.step_clock` | Step Clock | A Virtual Clock that advances only when told to: the first tick is emitted at the start, then one tick per ``step`` event. |
 | `quanta.timing.accelerated_clock` | Accelerated Clock | Realtime ticks carrying accelerated virtual timestamps: tick ``index`` has virtual ``time`` ``start + index * interval`` and is emitted after ``index * interval / speed`` wall seconds. |
 | `quanta.timing.divider` | Clock Divider | Fires ``out`` on every n-th ``in`` event (a derived clock with its own tick index). |
+
+## quanta.torch
+
+PyTorch infrastructure: tensors, models, optimizers, datasets and data loaders as native value types passed by reference. Hardware-independent device management through a backend registry (CPU first class; CUDA, ROCm, MPS and XPU detected at runtime when the installed PyTorch provides them), capability probing, explicit placement and configurable CPU fallback. Tensor construction and shape operations, datasets with explicit event-driven batch iteration, model forward with gradient modes, generic training primitives (optimizers, losses, backward, clipping, a locked training step), metrics, portable checkpoints loaded with weights_only, seeding and deterministic mode. Task agnostic: no model architectures beyond a small generic MLP for tests and examples.
+
+Version 0.1.0; folder `extensions/quanta-torch/`; [README](../extensions/quanta-torch/README.md). Architecture, hardware support and measurements: [TORCH.md](TORCH.md).
+
+- Python dependencies: `torch`, `numpy>=1.24`
+- Custom types: `quanta.torch.tensor`, `quanta.torch.model`, `quanta.torch.optimizer`, `quanta.torch.dataset`, `quanta.torch.dataloader`, `quanta.torch.model_state`, `quanta.torch.metrics`
+- Tested: Automated (CPU only; CUDA, ROCm, MPS and XPU not verified, their tests skip without hardware).
+
+| Node | Name | Summary |
+|---|---|---|
+| `quanta.torch.available_devices` | Available Devices | Every registered backend with its availability, and every usable device. |
+| `quanta.torch.device_info` | Device Information | Name, properties and memory of one device. |
+| `quanta.torch.device_selector` | Device Selector | Chooses the compute device: ``auto`` takes the first available backend in ``preference`` order, anything else is an explicit request. |
+| `quanta.torch.device_memory` | Device Memory Information | Total, free and PyTorch-allocated memory of a device, in bytes (None when the backend does not report it). |
+| `quanta.torch.capabilities` | Backend Capability Detection | Probes what a device can do: tensor and matmul support per precision (float32, float64, float16, bfloat16), autocast precisions, TF32 and cuDNN where relevant, channels_last, pinned memory. |
+| `quanta.torch.tensor_to_device` | Tensor to Device | Moves (copies) a tensor to a device. |
+| `quanta.torch.model_to_device` | Model to Device | Moves a model's parameters and buffers to a device (and optionally casts them) in place, then publishes the same model. |
+| `quanta.torch.from_numpy` | NumPy to Tensor | A tensor from a NumPy array. |
+| `quanta.torch.to_numpy` | Tensor to NumPy | A NumPy array from a tensor. |
+| `quanta.torch.tensor` | Tensor Constructor | A new tensor from nested lists of numbers (``torch.tensor``, always a copy). |
+| `quanta.torch.shape` | Tensor Shape | Shape, rank, element count, dtype, device and gradient flag of a tensor. |
+| `quanta.torch.reshape` | Reshape | A tensor with a new shape (one dimension may be -1). |
+| `quanta.torch.transpose` | Transpose | Swaps two dimensions, or reorders all of them with ``dims`` (a permutation). |
+| `quanta.torch.slice` | Slice | Elements ``start:stop:step`` along ``dim`` (Python slice rules; step > 0). |
+| `quanta.torch.concatenate` | Concatenate | Joins tensors along an existing dimension (``torch.cat``). |
+| `quanta.torch.stack` | Stack | Joins equal-shaped tensors along a new dimension (``torch.stack``). |
+| `quanta.torch.cast` | Cast | Converts the element type. |
+| `quanta.torch.detach` | Detach | The same data without gradient tracking (``detach``): a view that shares memory; gradients no longer flow back through it. |
+| `quanta.torch.clone` | Clone | An independent copy in new memory. |
+| `quanta.torch.zeros` | Zeros | A new tensor filled with 0. |
+| `quanta.torch.ones` | Ones | A new tensor filled with 1. |
+| `quanta.torch.random` | Random Tensor | A random tensor from the node's own seeded generator: every activation draws the next values. |
+| `quanta.torch.compare` | Tensor Compare | Compares two tensors: exact equality (same shape, dtype and values), closeness within ``rtol``/``atol`` and the largest absolute difference. |
+| `quanta.torch.item` | Tensor to Number | The value of a one-element tensor as a Python number (reads it: waits for the device). |
+| `quanta.torch.synthetic_regression` | Synthetic Regression Data | A synthetic linear regression problem for tests and examples: ``inputs`` (samples x features) drawn from a standard normal, ``targets = inputs @ weights + bias + noise``. |
+| `quanta.torch.tensor_dataset` | Tensor Dataset | A dataset of rows: sample ``i`` is ``(inputs[i], targets[i])`` (or ``(inputs[i],)``). |
+| `quanta.torch.dataloader` | DataLoader | Batching for a dataset. |
+| `quanta.torch.dataset_length` | Dataset Length | Number of samples of a map-style dataset. |
+| `quanta.torch.dataset_subset` | Dataset Subset | A view of some samples of a dataset, by explicit ``indices`` or by the range ``start:stop:step``. |
+| `quanta.torch.dataset_info` | Dataset Information | Class, length and the structure of the first sample (shapes, dtypes and devices). |
+| `quanta.torch.batch_iterator` | Batch Iterator | Explicit iteration over a DataLoader: every ``@exec`` event publishes the next batch and fires ``ready``. |
+| `quanta.torch.mlp` | Model Builder (MLP) | A generic multilayer perceptron (``nn.Sequential`` of Linear layers and activations) for tests and examples. |
+| `quanta.torch.model_info` | Model Information | Class, parameter counts, devices, dtypes, mode, memory and a text summary of a model. |
+| `quanta.torch.parameter_info` | Model Parameter Information | One row per parameter: name, shape, dtype, device, requires_grad, element count and, when a gradient exists, its norm. |
+| `quanta.torch.forward` | Model Forward | Runs ``model(input)``. |
+| `quanta.torch.train_mode` | Model Train Mode | Puts the model in training mode (dropout active, batch norm updates statistics), in place, and publishes it. |
+| `quanta.torch.eval_mode` | Model Eval Mode | Puts the model in evaluation mode (dropout off, batch norm uses running statistics), in place, and publishes it. |
+| `quanta.torch.adam` | Adam | Adam over the model's trainable parameters. |
+| `quanta.torch.adamw` | AdamW | AdamW (decoupled weight decay) over the model's trainable parameters. |
+| `quanta.torch.sgd` | SGD | Stochastic gradient descent with optional momentum and Nesterov momentum. |
+| `quanta.torch.zero_grad` | Optimizer Zero Grad | Clears the gradients of the optimizer's parameters (``set_to_none`` frees them). |
+| `quanta.torch.optimizer_step` | Optimizer Step | Updates the parameters from their gradients (``optimizer.step()``), in place. |
+| `quanta.torch.backward` | Backward | Backpropagates a scalar loss (``loss.backward()``): gradients accumulate into every parameter that contributed. |
+| `quanta.torch.clip_gradients` | Gradient Clipping | Scales gradients so their total norm is at most ``max_norm`` (``clip_grad_norm_``), or clamps each gradient element to ``[-max_norm, max_norm]`` with ``mode = value``. |
+| `quanta.torch.mse_loss` | MSE Loss | Mean squared error between prediction and target (same shapes). |
+| `quanta.torch.mae_loss` | MAE Loss | Mean absolute error (L1) between prediction and target (same shapes). |
+| `quanta.torch.cross_entropy_loss` | Cross Entropy Loss | Cross entropy of class logits (N, C, ...) against class indices (N, ...) or class probabilities. |
+| `quanta.torch.bce_loss` | Binary Cross Entropy Loss | Binary cross entropy against targets in [0, 1]. |
+| `quanta.torch.quantile_loss` | Quantile (Pinball) Loss | Pinball (quantile) loss: ``max(q * e, (q - 1) * e)`` with ``e = target - prediction``. |
+| `quanta.torch.training_metrics` | Training Metrics | Accumulates training statistics from any loss stream: step count, latest, running mean (over ``window`` steps, 0 = all), minimum and first loss, learning rate, gradient norm, samples and throughput (samples per wall-clock second between the first and latest update). |
+| `quanta.torch.lr_info` | Learning Rate Information | The learning rate of every parameter group (and the first one as a number). |
+| `quanta.torch.training_step` | Training Step | One generic optimization step: zero_grad, forward, loss, backward, optional gradient clipping, optimizer step. |
+| `quanta.torch.model_state` | Model State | The model's state_dict as a Model State. |
+| `quanta.torch.model_state_save` | Model State Save | Writes a model's parameters (or a Model State) to a file: CPU tensors, written atomically. |
+| `quanta.torch.model_state_load` | Model State Load | Reads a model state file safely (weights_only, onto the CPU) and, when a model is connected, copies it into that model's parameters (on whatever device the model is). |
+| `quanta.torch.checkpoint_save` | Checkpoint Save | Saves a training checkpoint: model state, optimizer state (optional), step and epoch, configuration metadata and generator states, all as CPU tensors and plain values, written atomically. |
+| `quanta.torch.checkpoint_load` | Checkpoint Load | Loads a checkpoint safely (weights_only, onto the CPU) into a model built separately and, when connected, into an optimizer created for that model. |
+| `quanta.torch.seed` | Random Seed | Seeds PyTorch's global generators on the CPU and every available backend, and optionally Python's ``random`` and NumPy's global generator. |
+| `quanta.torch.deterministic` | Deterministic Mode | Turns on deterministic algorithms (``torch.use_deterministic_algorithms``) and, where cuDNN exists, ``cudnn.deterministic`` with ``benchmark`` off. |
+| `quanta.torch.training_config` | Training Configuration | Training configuration metadata: the ``config`` parameter, the connected device and seed, library versions, platform, available backends and deterministic settings. |
 
 ## quanta.usb
 

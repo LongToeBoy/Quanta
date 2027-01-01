@@ -1,0 +1,786 @@
+{
+  "format": "quanta.workflow",
+  "schema_version": 1,
+  "id": "example-torch-verification",
+  "name": "Example: PyTorch training verification",
+  "description": "Verifies the PyTorch extension end to end on the CPU (set the Device node to auto, cuda, rocm, mps or xpu to use an accelerator; fallback = error refuses a silent CPU fallback). A synthetic linear regression (256 samples, 4 features) trains a two-hidden-layer MLP with Adam, one epoch of 8 shuffled batches per Step Clock tick, for 40 epochs: forward, MSE loss, backward and optimizer update inside Training Step. The loss is plotted and falls by more than an order of magnitude. After every epoch a checkpoint (model, optimizer, step, RNG) is saved atomically to torch-example/checkpoint.pt, loaded safely (weights_only) into a separately built model, and both models are evaluated on the full data: Tensor Compare checks that the restored loss equals the trained loss exactly. The comparison's completion advances the clock, so each epoch finishes its checks before the next one starts.",
+  "settings": {},
+  "requirements": {
+    "extensions": {
+      "quanta.torch": "0.1.0",
+      "quanta.timing": "0.1.0",
+      "quanta.visualization": "0.1.0"
+    }
+  },
+  "nodes": [
+    {
+      "id": "device",
+      "type": "quanta.torch.device_selector",
+      "version": "1.0.0",
+      "title": "Device (cpu, auto, cuda, ...)",
+      "position": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "device": "cpu",
+        "preference": "cuda,rocm,mps,xpu,cpu",
+        "fallback": "error"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "data",
+      "type": "quanta.torch.synthetic_regression",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 0.0,
+        "y": 160.0
+      },
+      "parameters": {
+        "samples": 256,
+        "features": 4,
+        "outputs": 1,
+        "noise": 0.05,
+        "seed": 0
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "x",
+      "type": "quanta.torch.tensor_to_device",
+      "version": "1.0.0",
+      "title": "Inputs on device",
+      "position": {
+        "x": 280.0,
+        "y": 100.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "y",
+      "type": "quanta.torch.tensor_to_device",
+      "version": "1.0.0",
+      "title": "Targets on device",
+      "position": {
+        "x": 280.0,
+        "y": 220.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "dataset",
+      "type": "quanta.torch.tensor_dataset",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 280.0,
+        "y": 340.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "loader",
+      "type": "quanta.torch.dataloader",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 520.0,
+        "y": 340.0
+      },
+      "parameters": {
+        "batch_size": 32,
+        "shuffle": true,
+        "seed": 0
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "model",
+      "type": "quanta.torch.mlp",
+      "version": "1.0.0",
+      "title": "Model",
+      "position": {
+        "x": 0.0,
+        "y": 480.0
+      },
+      "parameters": {
+        "in_features": 4,
+        "hidden": [
+          32,
+          32
+        ],
+        "out_features": 1,
+        "seed": 0
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "place",
+      "type": "quanta.torch.model_to_device",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 280.0,
+        "y": 480.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "optimizer",
+      "type": "quanta.torch.adam",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 520.0,
+        "y": 480.0
+      },
+      "parameters": {
+        "lr": 0.01
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "clock",
+      "type": "quanta.timing.step_clock",
+      "version": "1.0.0",
+      "title": "Epochs",
+      "position": {
+        "x": 520.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "mode": "step",
+        "count": 40,
+        "interval": 1.0,
+        "start": 0.0
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "train",
+      "type": "quanta.torch.training_step",
+      "version": "1.0.0",
+      "title": "Train one epoch",
+      "position": {
+        "x": 780.0,
+        "y": 340.0
+      },
+      "parameters": {
+        "loss": "mse",
+        "when_busy": "wait"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "plot",
+      "type": "quanta.visualization.line",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1040.0,
+        "y": 160.0
+      },
+      "parameters": {
+        "title": "Training loss",
+        "history": 1000
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "save",
+      "type": "quanta.torch.checkpoint_save",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1040.0,
+        "y": 340.0
+      },
+      "parameters": {
+        "path": "torch-example/checkpoint.pt",
+        "rng": "torch",
+        "when_busy": "wait"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "fresh",
+      "type": "quanta.torch.mlp",
+      "version": "1.0.0",
+      "title": "Separately built model",
+      "position": {
+        "x": 780.0,
+        "y": 620.0
+      },
+      "parameters": {
+        "in_features": 4,
+        "hidden": [
+          32,
+          32
+        ],
+        "out_features": 1,
+        "seed": 1
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "place_fresh",
+      "type": "quanta.torch.model_to_device",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1040.0,
+        "y": 620.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "load",
+      "type": "quanta.torch.checkpoint_load",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1300.0,
+        "y": 480.0
+      },
+      "parameters": {
+        "path": "torch-example/checkpoint.pt",
+        "when_busy": "wait"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "eval_trained",
+      "type": "quanta.torch.forward",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1300.0,
+        "y": 100.0
+      },
+      "parameters": {
+        "grad": "no_grad"
+      },
+      "disabled": false,
+      "timing": {
+        "auto": "any_new"
+      }
+    },
+    {
+      "id": "loss_trained",
+      "type": "quanta.torch.mse_loss",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1560.0,
+        "y": 100.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {
+        "auto": "any_new"
+      }
+    },
+    {
+      "id": "eval_restored",
+      "type": "quanta.torch.forward",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1560.0,
+        "y": 480.0
+      },
+      "parameters": {
+        "grad": "no_grad"
+      },
+      "disabled": false,
+      "timing": {
+        "auto": "any_new"
+      }
+    },
+    {
+      "id": "loss_restored",
+      "type": "quanta.torch.mse_loss",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1820.0,
+        "y": 480.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {
+        "auto": "any_new"
+      }
+    },
+    {
+      "id": "check",
+      "type": "quanta.torch.compare",
+      "version": "1.0.0",
+      "title": "Restored loss equals trained loss",
+      "position": {
+        "x": 2080.0,
+        "y": 300.0
+      },
+      "parameters": {
+        "rtol": 0.0,
+        "atol": 0.0
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "final_loss",
+      "type": "quanta.visualization.number",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1820.0,
+        "y": 100.0
+      },
+      "parameters": {
+        "title": "Full-data loss (trained)",
+        "decimals": 6
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "restored_loss",
+      "type": "quanta.visualization.number",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 2080.0,
+        "y": 480.0
+      },
+      "parameters": {
+        "title": "Full-data loss (restored)",
+        "decimals": 6
+      },
+      "disabled": false,
+      "timing": {}
+    }
+  ],
+  "connections": [
+    {
+      "id": "c1",
+      "source": {
+        "node": "device",
+        "port": "device"
+      },
+      "target": {
+        "node": "x",
+        "port": "device"
+      }
+    },
+    {
+      "id": "c2",
+      "source": {
+        "node": "device",
+        "port": "device"
+      },
+      "target": {
+        "node": "y",
+        "port": "device"
+      }
+    },
+    {
+      "id": "c3",
+      "source": {
+        "node": "device",
+        "port": "device"
+      },
+      "target": {
+        "node": "place",
+        "port": "device"
+      }
+    },
+    {
+      "id": "c4",
+      "source": {
+        "node": "device",
+        "port": "device"
+      },
+      "target": {
+        "node": "place_fresh",
+        "port": "device"
+      }
+    },
+    {
+      "id": "c5",
+      "source": {
+        "node": "data",
+        "port": "inputs"
+      },
+      "target": {
+        "node": "x",
+        "port": "tensor"
+      }
+    },
+    {
+      "id": "c6",
+      "source": {
+        "node": "data",
+        "port": "targets"
+      },
+      "target": {
+        "node": "y",
+        "port": "tensor"
+      }
+    },
+    {
+      "id": "c7",
+      "source": {
+        "node": "data",
+        "port": "inputs"
+      },
+      "target": {
+        "node": "dataset",
+        "port": "inputs"
+      }
+    },
+    {
+      "id": "c8",
+      "source": {
+        "node": "data",
+        "port": "targets"
+      },
+      "target": {
+        "node": "dataset",
+        "port": "targets"
+      }
+    },
+    {
+      "id": "c9",
+      "source": {
+        "node": "dataset",
+        "port": "dataset"
+      },
+      "target": {
+        "node": "loader",
+        "port": "dataset"
+      }
+    },
+    {
+      "id": "c10",
+      "source": {
+        "node": "model",
+        "port": "model"
+      },
+      "target": {
+        "node": "place",
+        "port": "model"
+      }
+    },
+    {
+      "id": "c11",
+      "source": {
+        "node": "place",
+        "port": "model"
+      },
+      "target": {
+        "node": "optimizer",
+        "port": "model"
+      }
+    },
+    {
+      "id": "c12",
+      "source": {
+        "node": "clock",
+        "port": "tick"
+      },
+      "target": {
+        "node": "train",
+        "port": "@exec"
+      }
+    },
+    {
+      "id": "c13",
+      "source": {
+        "node": "place",
+        "port": "model"
+      },
+      "target": {
+        "node": "train",
+        "port": "model"
+      }
+    },
+    {
+      "id": "c14",
+      "source": {
+        "node": "optimizer",
+        "port": "optimizer"
+      },
+      "target": {
+        "node": "train",
+        "port": "optimizer"
+      }
+    },
+    {
+      "id": "c15",
+      "source": {
+        "node": "loader",
+        "port": "loader"
+      },
+      "target": {
+        "node": "train",
+        "port": "loader"
+      }
+    },
+    {
+      "id": "c16",
+      "source": {
+        "node": "train",
+        "port": "loss"
+      },
+      "target": {
+        "node": "plot",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c17",
+      "source": {
+        "node": "train",
+        "port": "model"
+      },
+      "target": {
+        "node": "save",
+        "port": "model"
+      }
+    },
+    {
+      "id": "c18",
+      "source": {
+        "node": "train",
+        "port": "optimizer"
+      },
+      "target": {
+        "node": "save",
+        "port": "optimizer"
+      }
+    },
+    {
+      "id": "c19",
+      "source": {
+        "node": "train",
+        "port": "metrics"
+      },
+      "target": {
+        "node": "save",
+        "port": "metrics"
+      }
+    },
+    {
+      "id": "c20",
+      "source": {
+        "node": "fresh",
+        "port": "model"
+      },
+      "target": {
+        "node": "place_fresh",
+        "port": "model"
+      }
+    },
+    {
+      "id": "c21",
+      "source": {
+        "node": "place_fresh",
+        "port": "model"
+      },
+      "target": {
+        "node": "load",
+        "port": "model"
+      }
+    },
+    {
+      "id": "c22",
+      "source": {
+        "node": "save",
+        "port": "path"
+      },
+      "target": {
+        "node": "load",
+        "port": "path"
+      }
+    },
+    {
+      "id": "c23",
+      "source": {
+        "node": "save",
+        "port": "@done"
+      },
+      "target": {
+        "node": "load",
+        "port": "@exec"
+      }
+    },
+    {
+      "id": "c24",
+      "source": {
+        "node": "train",
+        "port": "model"
+      },
+      "target": {
+        "node": "eval_trained",
+        "port": "model"
+      }
+    },
+    {
+      "id": "c25",
+      "source": {
+        "node": "x",
+        "port": "tensor"
+      },
+      "target": {
+        "node": "eval_trained",
+        "port": "input"
+      }
+    },
+    {
+      "id": "c26",
+      "source": {
+        "node": "eval_trained",
+        "port": "output"
+      },
+      "target": {
+        "node": "loss_trained",
+        "port": "prediction"
+      }
+    },
+    {
+      "id": "c27",
+      "source": {
+        "node": "y",
+        "port": "tensor"
+      },
+      "target": {
+        "node": "loss_trained",
+        "port": "target"
+      }
+    },
+    {
+      "id": "c28",
+      "source": {
+        "node": "load",
+        "port": "model"
+      },
+      "target": {
+        "node": "eval_restored",
+        "port": "model"
+      }
+    },
+    {
+      "id": "c29",
+      "source": {
+        "node": "x",
+        "port": "tensor"
+      },
+      "target": {
+        "node": "eval_restored",
+        "port": "input"
+      }
+    },
+    {
+      "id": "c30",
+      "source": {
+        "node": "eval_restored",
+        "port": "output"
+      },
+      "target": {
+        "node": "loss_restored",
+        "port": "prediction"
+      }
+    },
+    {
+      "id": "c31",
+      "source": {
+        "node": "y",
+        "port": "tensor"
+      },
+      "target": {
+        "node": "loss_restored",
+        "port": "target"
+      }
+    },
+    {
+      "id": "c32",
+      "source": {
+        "node": "loss_trained",
+        "port": "loss"
+      },
+      "target": {
+        "node": "check",
+        "port": "a"
+      }
+    },
+    {
+      "id": "c33",
+      "source": {
+        "node": "loss_restored",
+        "port": "loss"
+      },
+      "target": {
+        "node": "check",
+        "port": "b"
+      }
+    },
+    {
+      "id": "c34",
+      "source": {
+        "node": "loss_trained",
+        "port": "value"
+      },
+      "target": {
+        "node": "final_loss",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c35",
+      "source": {
+        "node": "loss_restored",
+        "port": "value"
+      },
+      "target": {
+        "node": "restored_loss",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c36",
+      "source": {
+        "node": "check",
+        "port": "@done"
+      },
+      "target": {
+        "node": "clock",
+        "port": "step"
+      }
+    }
+  ],
+  "ui": {}
+}

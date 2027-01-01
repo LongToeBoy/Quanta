@@ -1,0 +1,13 @@
+[extension]
+id = "quanta.torch"
+name = "QUANTA PyTorch"
+version = "0.1.0"
+author = "QUANTA"
+description = "PyTorch infrastructure: tensors, models, optimizers, datasets and data loaders as native value types passed by reference. Hardware-independent device management through a backend registry (CPU first class; CUDA, ROCm, MPS and XPU detected at runtime when the installed PyTorch provides them), capability probing, explicit placement and configurable CPU fallback. Tensor construction and shape operations, datasets with explicit event-driven batch iteration, model forward with gradient modes, generic training primitives (optimizers, losses, backward, clipping, a locked training step), metrics, portable checkpoints loaded with weights_only, seeding and deterministic mode. Task agnostic: no model architectures beyond a small generic MLP for tests and examples."
+license = "MIT"
+repository = ""
+quanta = ">=0.1,<0.2"
+entry = "__init__:register"
+python_dependencies = ["torch", "numpy>=1.24"]
+requires = { "quanta.numpy" = ">=0.1" }
+capabilities = ["filesystem", "hardware"]
