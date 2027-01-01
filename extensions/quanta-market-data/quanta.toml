@@ -1,0 +1,13 @@
+[extension]
+id = "quanta.marketdata"
+name = "QUANTA market data"
+version = "0.1.0"
+author = "QUANTA"
+description = "Market candle data model and tools, independent of any trading logic: a Candle (UTC timestamp, symbol, open, high, low, close, volume, optional metadata), a columnar Candle Batch (Arrow), a Candle Series, schema adaptation, validation, sorting, filtering, interval aggregation, missing-candle and duplicate detection, statistics, live-compatible candle streams and historical replay. Adapters read local Parquet, CSV and Hugging Face datasets (pinned revision, streaming, schema inspection before download). Never fills, interpolates or invents candles."
+license = "MIT"
+repository = ""
+quanta = ">=0.1,<0.2"
+entry = "__init__:register"
+python_dependencies = ["pyarrow>=14", "numpy>=1.24", "huggingface_hub>=0.24"]
+requires = { "quanta.parquet" = ">=0.1" }
+capabilities = ["filesystem", "network"]
