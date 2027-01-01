@@ -1,0 +1,422 @@
+{
+  "format": "quanta.workflow",
+  "schema_version": 1,
+  "id": "example-market-features",
+  "name": "Example: feature inspection",
+  "description": "Computes close, log returns, exponentially weighted volatility, volatility-normalized returns and relative volume from the bundled synthetic candles, stacks them in a fixed order and shows the feature metadata, validation and a preview.",
+  "settings": {},
+  "requirements": {
+    "extensions": {
+      "quanta.parquet": "0.1.0",
+      "quanta.marketdata": "0.1.0",
+      "quanta.features": "0.1.0",
+      "quanta.visualization": "0.1.0"
+    }
+  },
+  "nodes": [
+    {
+      "id": "read",
+      "type": "quanta.parquet.read",
+      "version": "1.0.0",
+      "title": "Read Parquet",
+      "position": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "path": "examples-data/market-sample.parquet"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "adapt",
+      "type": "quanta.marketdata.schema_adapter",
+      "version": "1.0.0",
+      "title": "Schema adapter (Date/Ticker/... -> candles)",
+      "position": {
+        "x": 330.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "interval": "1m"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "close",
+      "type": "quanta.features.sma",
+      "version": "1.0.0",
+      "title": "Close",
+      "position": {
+        "x": 660.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "window": 1,
+        "field": "close",
+        "name": "close"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "ret",
+      "type": "quanta.features.log_return",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 660.0,
+        "y": 190.0
+      },
+      "parameters": {
+        "name": "log_return"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "vol",
+      "type": "quanta.features.ew_volatility",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 660.0,
+        "y": 380.0
+      },
+      "parameters": {
+        "span": 30,
+        "min_periods": 20,
+        "name": "volatility"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "norm",
+      "type": "quanta.features.vol_normalization",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 660.0,
+        "y": 570.0
+      },
+      "parameters": {
+        "span": 30,
+        "min_periods": 20,
+        "name": "normalized_return"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "rv",
+      "type": "quanta.features.relative_volume",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 660.0,
+        "y": 760.0
+      },
+      "parameters": {
+        "window": 20,
+        "name": "relative_volume"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "stack",
+      "type": "quanta.features.stack",
+      "version": "1.0.0",
+      "title": "Feature stack",
+      "position": {
+        "x": 990.0,
+        "y": 380.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "meta",
+      "type": "quanta.features.metadata",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1320.0,
+        "y": 190.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "check",
+      "type": "quanta.features.validation",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1320.0,
+        "y": 380.0
+      },
+      "parameters": {
+        "min_valid_fraction": 0.9
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "prev",
+      "type": "quanta.features.preview",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1320.0,
+        "y": 570.0
+      },
+      "parameters": {
+        "rows": 6,
+        "start": 30
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "t_meta",
+      "type": "quanta.visualization.text",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1650.0,
+        "y": 190.0
+      },
+      "parameters": {
+        "title": "Feature metadata"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "t_check",
+      "type": "quanta.visualization.text",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1650.0,
+        "y": 380.0
+      },
+      "parameters": {
+        "title": "Validation"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "t_prev",
+      "type": "quanta.visualization.text",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1650.0,
+        "y": 570.0
+      },
+      "parameters": {
+        "title": "Preview"
+      },
+      "disabled": false,
+      "timing": {}
+    }
+  ],
+  "connections": [
+    {
+      "id": "c1",
+      "source": {
+        "node": "read",
+        "port": "table"
+      },
+      "target": {
+        "node": "adapt",
+        "port": "table"
+      }
+    },
+    {
+      "id": "c2",
+      "source": {
+        "node": "adapt",
+        "port": "candles"
+      },
+      "target": {
+        "node": "close",
+        "port": "candles"
+      }
+    },
+    {
+      "id": "c3",
+      "source": {
+        "node": "close",
+        "port": "features"
+      },
+      "target": {
+        "node": "stack",
+        "port": "a"
+      }
+    },
+    {
+      "id": "c4",
+      "source": {
+        "node": "adapt",
+        "port": "candles"
+      },
+      "target": {
+        "node": "ret",
+        "port": "candles"
+      }
+    },
+    {
+      "id": "c5",
+      "source": {
+        "node": "ret",
+        "port": "features"
+      },
+      "target": {
+        "node": "stack",
+        "port": "b"
+      }
+    },
+    {
+      "id": "c6",
+      "source": {
+        "node": "adapt",
+        "port": "candles"
+      },
+      "target": {
+        "node": "vol",
+        "port": "candles"
+      }
+    },
+    {
+      "id": "c7",
+      "source": {
+        "node": "vol",
+        "port": "features"
+      },
+      "target": {
+        "node": "stack",
+        "port": "c"
+      }
+    },
+    {
+      "id": "c8",
+      "source": {
+        "node": "adapt",
+        "port": "candles"
+      },
+      "target": {
+        "node": "norm",
+        "port": "candles"
+      }
+    },
+    {
+      "id": "c9",
+      "source": {
+        "node": "norm",
+        "port": "features"
+      },
+      "target": {
+        "node": "stack",
+        "port": "d"
+      }
+    },
+    {
+      "id": "c10",
+      "source": {
+        "node": "adapt",
+        "port": "candles"
+      },
+      "target": {
+        "node": "rv",
+        "port": "candles"
+      }
+    },
+    {
+      "id": "c11",
+      "source": {
+        "node": "rv",
+        "port": "features"
+      },
+      "target": {
+        "node": "stack",
+        "port": "e"
+      }
+    },
+    {
+      "id": "c12",
+      "source": {
+        "node": "stack",
+        "port": "features"
+      },
+      "target": {
+        "node": "meta",
+        "port": "features"
+      }
+    },
+    {
+      "id": "c13",
+      "source": {
+        "node": "stack",
+        "port": "features"
+      },
+      "target": {
+        "node": "check",
+        "port": "features"
+      }
+    },
+    {
+      "id": "c14",
+      "source": {
+        "node": "stack",
+        "port": "features"
+      },
+      "target": {
+        "node": "prev",
+        "port": "features"
+      }
+    },
+    {
+      "id": "c15",
+      "source": {
+        "node": "meta",
+        "port": "metadata"
+      },
+      "target": {
+        "node": "t_meta",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c16",
+      "source": {
+        "node": "check",
+        "port": "report"
+      },
+      "target": {
+        "node": "t_check",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c17",
+      "source": {
+        "node": "prev",
+        "port": "text"
+      },
+      "target": {
+        "node": "t_prev",
+        "port": "value"
+      }
+    }
+  ],
+  "ui": {}
+}

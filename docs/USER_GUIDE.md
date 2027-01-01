@@ -79,6 +79,10 @@ Workflows with Python Code need trust before they run.
 | `example-e-analysis.json` | Replays that recording as fast as possible: rolling mean, threshold crossings with hysteresis, an event counter, a multi-channel plot and a histogram. The result is the same on every run. |
 | `example-f-interactive.json` | Open **Dashboard**: frequency and amplitude sliders, an on/off toggle and the clock rate change a live sine wave, gauge and lamp while it runs. |
 | `example-g-historical-simulation.json` | A Step Clock replays the recording one step at a time; each step is integrated and recorded to `recordings/example-simulation`, and the recorder's completion steps the clock again. |
+| `example-market-inspection.json` | Bundled synthetic Parquet → Schema Adapter → Candle Validator → Symbol Filter → Candle Player → candlestick plot, one candle per clock tick. Run from the repository root. |
+| `example-market-features.json` | Close, log return, EW volatility, volatility-normalized return and relative volume stacked in a fixed order; metadata, validation and preview. |
+| `example-market-training-data.json` | Features → 32-candle windows → targets (5 and 30 candles, normalized) → chronological split with purge/embargo → leakage validation → arrays → tensors → DataLoader; shapes, counts and ranges are shown. |
+| `example-torch-verification.json` | Synthetic regression on the CPU (or a device you select): loss falls, checkpoint saves and restores exactly. |
 
 ## Python Code node
 

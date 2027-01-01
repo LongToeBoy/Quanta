@@ -1,0 +1,248 @@
+{
+  "format": "quanta.workflow",
+  "schema_version": 1,
+  "id": "example-market-inspection",
+  "name": "Example: historical market inspection",
+  "description": "Reads the bundled synthetic Parquet file, adapts its vendor columns to candles, validates them, keeps one symbol and plays its candles into a candlestick plot, one per clock tick. The validator report and the kept count are shown.",
+  "settings": {},
+  "requirements": {
+    "extensions": {
+      "quanta.parquet": "0.1.0",
+      "quanta.marketdata": "0.1.0",
+      "quanta.timing": "0.1.0",
+      "quanta.visualization": "0.1.0"
+    }
+  },
+  "nodes": [
+    {
+      "id": "read",
+      "type": "quanta.parquet.read",
+      "version": "1.0.0",
+      "title": "Read Parquet",
+      "position": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "path": "examples-data/market-sample.parquet"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "adapt",
+      "type": "quanta.marketdata.schema_adapter",
+      "version": "1.0.0",
+      "title": "Schema adapter (Date/Ticker/... -> candles)",
+      "position": {
+        "x": 330.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "interval": "1m"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "valid",
+      "type": "quanta.marketdata.validator",
+      "version": "1.0.0",
+      "title": "Validate",
+      "position": {
+        "x": 660.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "on_invalid": "report"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "filt",
+      "type": "quanta.marketdata.symbol_filter",
+      "version": "1.0.0",
+      "title": "Symbol filter",
+      "position": {
+        "x": 990.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "symbols": "AAA"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "player",
+      "type": "quanta.marketdata.player",
+      "version": "1.0.0",
+      "title": "Candle player",
+      "position": {
+        "x": 1320.0,
+        "y": 0.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "clock",
+      "type": "quanta.timing.step_clock",
+      "version": "1.0.0",
+      "title": "Clock",
+      "position": {
+        "x": 990.0,
+        "y": 190.0
+      },
+      "parameters": {
+        "mode": "free",
+        "count": 240,
+        "interval": 0.002
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "plot",
+      "type": "quanta.visualization.candles",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1650.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "title": "AAA (synthetic)",
+        "history": 120,
+        "period": 5.0,
+        "by": "count"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "rep",
+      "type": "quanta.visualization.text",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 990.0,
+        "y": 380.0
+      },
+      "parameters": {
+        "title": "Validation report"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "kept",
+      "type": "quanta.visualization.number",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1320.0,
+        "y": 380.0
+      },
+      "parameters": {
+        "title": "Candles kept (AAA)",
+        "decimals": 0
+      },
+      "disabled": false,
+      "timing": {}
+    }
+  ],
+  "connections": [
+    {
+      "id": "c1",
+      "source": {
+        "node": "read",
+        "port": "table"
+      },
+      "target": {
+        "node": "adapt",
+        "port": "table"
+      }
+    },
+    {
+      "id": "c2",
+      "source": {
+        "node": "adapt",
+        "port": "candles"
+      },
+      "target": {
+        "node": "valid",
+        "port": "candles"
+      }
+    },
+    {
+      "id": "c3",
+      "source": {
+        "node": "valid",
+        "port": "candles"
+      },
+      "target": {
+        "node": "filt",
+        "port": "candles"
+      }
+    },
+    {
+      "id": "c4",
+      "source": {
+        "node": "filt",
+        "port": "candles"
+      },
+      "target": {
+        "node": "player",
+        "port": "candles"
+      }
+    },
+    {
+      "id": "c5",
+      "source": {
+        "node": "clock",
+        "port": "tick"
+      },
+      "target": {
+        "node": "player",
+        "port": "next"
+      }
+    },
+    {
+      "id": "c6",
+      "source": {
+        "node": "player",
+        "port": "ohlc"
+      },
+      "target": {
+        "node": "plot",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c7",
+      "source": {
+        "node": "valid",
+        "port": "report"
+      },
+      "target": {
+        "node": "rep",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c8",
+      "source": {
+        "node": "filt",
+        "port": "kept"
+      },
+      "target": {
+        "node": "kept",
+        "port": "value"
+      }
+    }
+  ],
+  "ui": {}
+}

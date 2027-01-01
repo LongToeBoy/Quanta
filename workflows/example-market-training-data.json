@@ -1,0 +1,685 @@
+{
+  "format": "quanta.workflow",
+  "schema_version": 1,
+  "id": "example-market-training-data",
+  "name": "Example: training data construction",
+  "description": "Bundled synthetic candles -> causal features -> windows of 32 candles per symbol -> targets ln(C[t+h]/C[t]) for horizons 5 and 30 (volatility-normalized) -> chronological split with purging and embargo -> leakage validation -> float32 arrays -> PyTorch tensors -> TensorDataset -> DataLoader. Shapes, feature names, horizons, counts, date ranges and missing-data statistics are shown.",
+  "settings": {},
+  "requirements": {
+    "extensions": {
+      "quanta.parquet": "0.1.0",
+      "quanta.marketdata": "0.1.0",
+      "quanta.features": "0.1.0",
+      "quanta.torch": "0.1.0",
+      "quanta.visualization": "0.1.0"
+    }
+  },
+  "nodes": [
+    {
+      "id": "read",
+      "type": "quanta.parquet.read",
+      "version": "1.0.0",
+      "title": "Read Parquet",
+      "position": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "path": "examples-data/market-sample.parquet"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "adapt",
+      "type": "quanta.marketdata.schema_adapter",
+      "version": "1.0.0",
+      "title": "Schema adapter (Date/Ticker/... -> candles)",
+      "position": {
+        "x": 330.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "interval": "1m"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "ret",
+      "type": "quanta.features.log_return",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 660.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "name": "log_return"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "vol",
+      "type": "quanta.features.ew_volatility",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 660.0,
+        "y": 190.0
+      },
+      "parameters": {
+        "span": 20,
+        "min_periods": 10,
+        "name": "volatility"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "rv",
+      "type": "quanta.features.relative_volume",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 660.0,
+        "y": 380.0
+      },
+      "parameters": {
+        "window": 10,
+        "name": "relative_volume"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "stack",
+      "type": "quanta.features.stack",
+      "version": "1.0.0",
+      "title": "Feature stack",
+      "position": {
+        "x": 990.0,
+        "y": 190.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "seq",
+      "type": "quanta.features.sequences",
+      "version": "1.0.0",
+      "title": "Historical sequences",
+      "position": {
+        "x": 1320.0,
+        "y": 190.0
+      },
+      "parameters": {
+        "context_length": 32,
+        "stride": 1,
+        "max_gap": "1m"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "tgt",
+      "type": "quanta.features.targets",
+      "version": "1.0.0",
+      "title": "Targets",
+      "position": {
+        "x": 1650.0,
+        "y": 190.0
+      },
+      "parameters": {
+        "horizons": "5,30",
+        "normalize": true,
+        "vol_span": 20,
+        "vol_min_periods": 10
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "split",
+      "type": "quanta.features.split",
+      "version": "1.0.0",
+      "title": "Chronological split",
+      "position": {
+        "x": 1980.0,
+        "y": 190.0
+      },
+      "parameters": {
+        "train": 0.7,
+        "val": 0.15,
+        "test": 0.15,
+        "purge": true,
+        "embargo": 5
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "check",
+      "type": "quanta.features.sequence_validation",
+      "version": "1.0.0",
+      "title": "Leakage validation",
+      "position": {
+        "x": 2310.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "fail_on_error": true
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "prev",
+      "type": "quanta.features.sequence_preview",
+      "version": "1.0.0",
+      "title": "Train preview",
+      "position": {
+        "x": 2310.0,
+        "y": 380.0
+      },
+      "parameters": {
+        "rows": 3
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "bx",
+      "type": "quanta.features.batch",
+      "version": "1.0.0",
+      "title": "Train arrays",
+      "position": {
+        "x": 2310.0,
+        "y": 190.0
+      },
+      "parameters": {
+        "batch_size": 0,
+        "fill_invalid": true
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "tx",
+      "type": "quanta.torch.from_numpy",
+      "version": "1.0.0",
+      "title": "x -> tensor",
+      "position": {
+        "x": 2640.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "dtype": "float32"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "ty",
+      "type": "quanta.torch.from_numpy",
+      "version": "1.0.0",
+      "title": "y -> tensor",
+      "position": {
+        "x": 2640.0,
+        "y": 190.0
+      },
+      "parameters": {
+        "dtype": "float32"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "ds",
+      "type": "quanta.torch.tensor_dataset",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 2970.0,
+        "y": 0.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "dl",
+      "type": "quanta.torch.dataloader",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 3300.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "batch_size": 64,
+        "shuffle": true,
+        "seed": 1
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "info",
+      "type": "quanta.torch.dataset_info",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 3300.0,
+        "y": 190.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "t_seq",
+      "type": "quanta.visualization.text",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1320.0,
+        "y": 380.0
+      },
+      "parameters": {
+        "title": "Sequence stats (skipped windows, segments)"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "t_split",
+      "type": "quanta.visualization.text",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1980.0,
+        "y": 380.0
+      },
+      "parameters": {
+        "title": "Split report"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "t_check",
+      "type": "quanta.visualization.text",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 2640.0,
+        "y": 380.0
+      },
+      "parameters": {
+        "title": "Leakage validation"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "t_prev",
+      "type": "quanta.visualization.text",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 2640.0,
+        "y": 570.0
+      },
+      "parameters": {
+        "title": "Train samples"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "t_info",
+      "type": "quanta.visualization.text",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 3630.0,
+        "y": 190.0
+      },
+      "parameters": {
+        "title": "Dataset"
+      },
+      "disabled": false,
+      "timing": {}
+    },
+    {
+      "id": "n_batches",
+      "type": "quanta.visualization.number",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 3630.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "title": "Batches per epoch",
+        "decimals": 0
+      },
+      "disabled": false,
+      "timing": {}
+    }
+  ],
+  "connections": [
+    {
+      "id": "c1",
+      "source": {
+        "node": "read",
+        "port": "table"
+      },
+      "target": {
+        "node": "adapt",
+        "port": "table"
+      }
+    },
+    {
+      "id": "c2",
+      "source": {
+        "node": "adapt",
+        "port": "candles"
+      },
+      "target": {
+        "node": "ret",
+        "port": "candles"
+      }
+    },
+    {
+      "id": "c3",
+      "source": {
+        "node": "ret",
+        "port": "features"
+      },
+      "target": {
+        "node": "stack",
+        "port": "a"
+      }
+    },
+    {
+      "id": "c4",
+      "source": {
+        "node": "adapt",
+        "port": "candles"
+      },
+      "target": {
+        "node": "vol",
+        "port": "candles"
+      }
+    },
+    {
+      "id": "c5",
+      "source": {
+        "node": "vol",
+        "port": "features"
+      },
+      "target": {
+        "node": "stack",
+        "port": "b"
+      }
+    },
+    {
+      "id": "c6",
+      "source": {
+        "node": "adapt",
+        "port": "candles"
+      },
+      "target": {
+        "node": "rv",
+        "port": "candles"
+      }
+    },
+    {
+      "id": "c7",
+      "source": {
+        "node": "rv",
+        "port": "features"
+      },
+      "target": {
+        "node": "stack",
+        "port": "c"
+      }
+    },
+    {
+      "id": "c8",
+      "source": {
+        "node": "stack",
+        "port": "features"
+      },
+      "target": {
+        "node": "seq",
+        "port": "features"
+      }
+    },
+    {
+      "id": "c9",
+      "source": {
+        "node": "seq",
+        "port": "samples"
+      },
+      "target": {
+        "node": "tgt",
+        "port": "samples"
+      }
+    },
+    {
+      "id": "c10",
+      "source": {
+        "node": "adapt",
+        "port": "candles"
+      },
+      "target": {
+        "node": "tgt",
+        "port": "candles"
+      }
+    },
+    {
+      "id": "c11",
+      "source": {
+        "node": "tgt",
+        "port": "samples"
+      },
+      "target": {
+        "node": "split",
+        "port": "samples"
+      }
+    },
+    {
+      "id": "c12",
+      "source": {
+        "node": "split",
+        "port": "train"
+      },
+      "target": {
+        "node": "check",
+        "port": "train"
+      }
+    },
+    {
+      "id": "c13",
+      "source": {
+        "node": "split",
+        "port": "val"
+      },
+      "target": {
+        "node": "check",
+        "port": "val"
+      }
+    },
+    {
+      "id": "c14",
+      "source": {
+        "node": "split",
+        "port": "test"
+      },
+      "target": {
+        "node": "check",
+        "port": "test"
+      }
+    },
+    {
+      "id": "c15",
+      "source": {
+        "node": "split",
+        "port": "train"
+      },
+      "target": {
+        "node": "prev",
+        "port": "samples"
+      }
+    },
+    {
+      "id": "c16",
+      "source": {
+        "node": "split",
+        "port": "train"
+      },
+      "target": {
+        "node": "bx",
+        "port": "samples"
+      }
+    },
+    {
+      "id": "c17",
+      "source": {
+        "node": "bx",
+        "port": "x"
+      },
+      "target": {
+        "node": "tx",
+        "port": "array"
+      }
+    },
+    {
+      "id": "c18",
+      "source": {
+        "node": "bx",
+        "port": "y"
+      },
+      "target": {
+        "node": "ty",
+        "port": "array"
+      }
+    },
+    {
+      "id": "c19",
+      "source": {
+        "node": "tx",
+        "port": "tensor"
+      },
+      "target": {
+        "node": "ds",
+        "port": "inputs"
+      }
+    },
+    {
+      "id": "c20",
+      "source": {
+        "node": "ty",
+        "port": "tensor"
+      },
+      "target": {
+        "node": "ds",
+        "port": "targets"
+      }
+    },
+    {
+      "id": "c21",
+      "source": {
+        "node": "ds",
+        "port": "dataset"
+      },
+      "target": {
+        "node": "dl",
+        "port": "dataset"
+      }
+    },
+    {
+      "id": "c22",
+      "source": {
+        "node": "ds",
+        "port": "dataset"
+      },
+      "target": {
+        "node": "info",
+        "port": "dataset"
+      }
+    },
+    {
+      "id": "c23",
+      "source": {
+        "node": "seq",
+        "port": "stats"
+      },
+      "target": {
+        "node": "t_seq",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c24",
+      "source": {
+        "node": "split",
+        "port": "report"
+      },
+      "target": {
+        "node": "t_split",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c25",
+      "source": {
+        "node": "check",
+        "port": "report"
+      },
+      "target": {
+        "node": "t_check",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c26",
+      "source": {
+        "node": "prev",
+        "port": "text"
+      },
+      "target": {
+        "node": "t_prev",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c27",
+      "source": {
+        "node": "info",
+        "port": "info"
+      },
+      "target": {
+        "node": "t_info",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c28",
+      "source": {
+        "node": "dl",
+        "port": "batches"
+      },
+      "target": {
+        "node": "n_batches",
+        "port": "value"
+      }
+    }
+  ],
+  "ui": {}
+}

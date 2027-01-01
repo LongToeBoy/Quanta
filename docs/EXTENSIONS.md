@@ -22,7 +22,7 @@ operating systems have not been verified; see [manual tests with real hardware](
 **Aliases.** Nodes that were merged into a more general extension keep their old identifiers as
 aliases, so existing workflows load unchanged; the alias is listed next to the node it resolves to.
 
-Generated from the loaded registry: 25 bundled extensions, 402 nodes, 26 custom data types.
+Generated from the loaded registry: 28 bundled extensions, 471 nodes, 34 custom data types.
 
 | Extension | Nodes | Types | Python dependencies | Capabilities |
 |---|---|---|---|---|
@@ -32,12 +32,15 @@ Generated from the loaded registry: 25 bundled extensions, 402 nodes, 26 custom 
 | [`quanta.collections`](#quantacollections) | 26 | 0 | none | - |
 | [`quanta.controls`](#quantacontrols) | 9 | 0 | none | - |
 | [`quanta.demo`](#quantademo) | 4 | 0 | none | - |
+| [`quanta.features`](#quantafeatures) | 29 | 2 | `numpy>=1.24`, `pyarrow>=14` | - |
 | [`quanta.files`](#quantafiles) | 16 | 0 | none | filesystem |
 | [`quanta.http`](#quantahttp) | 1 | 1 | `httpx>=0.27,<1` | network |
 | [`quanta.logic`](#quantalogic) | 21 | 0 | none | - |
+| [`quanta.marketdata`](#quantamarketdata) | 23 | 3 | `pyarrow>=14`, `numpy>=1.24`, `huggingface_hub>=0.24` | filesystem, network |
 | [`quanta.math`](#quantamath) | 41 | 0 | none | - |
 | [`quanta.network`](#quantanetwork) | 21 | 8 | `websockets>=13`, `h11>=0.14`, `paho-mqtt>=2.0` | network |
 | [`quanta.numpy`](#quantanumpy) | 44 | 1 | `numpy>=1.24` | - |
+| [`quanta.parquet`](#quantaparquet) | 17 | 3 | `pyarrow`, `numpy` | filesystem |
 | [`quanta.process`](#quantaprocess) | 9 | 1 | none | subprocess |
 | [`quanta.recording`](#quantarecording) | 5 | 0 | none | filesystem |
 | [`quanta.serial`](#quantaserial) | 10 | 1 | `pyserial>=3.5` | hardware |
@@ -200,6 +203,49 @@ Version 0.1.0; folder `extensions/quanta-demo/`; [README](../extensions/quanta-d
 | `quanta.demo.fail` | Fail | Always fails. |
 | `quanta.demo.random` | Random | Seeded uniform random float in [minimum, maximum). |
 
+## quanta.features
+
+Causal market features (returns, volatility, volume, averages, candle shape, cyclic time) with identical batch and streaming results, feature stacking, and training-sequence construction: windows, prediction targets, chronological split with purge and embargo, batches, validation.
+
+Version 0.1.0; folder `extensions/quanta-market-features/`; [README](../extensions/quanta-market-features/README.md).
+
+- Python dependencies: `numpy>=1.24`, `pyarrow>=14`
+- Requires extensions: `quanta.marketdata`, `quanta.numpy`
+- Custom types: `quanta.features.samples`, `quanta.features.series`
+- Tested: Automated on synthetic fixtures (tests/test_market_features_extension.py); examples in tests/test_market_examples.py.
+
+| Node | Name | Summary |
+|---|---|---|
+| `quanta.features.batch` | Batch Builder | Turns a sample set into arrays: x [B, T, F] float32 (NaN where invalid, or 0 with ``fill_invalid``), y [B, H] float32 and the validity masks. |
+| `quanta.features.candle_body` | Candle Body | Signed body: ln(C/O) (log) or (C-O)/(H-L) (fraction). |
+| `quanta.features.candle_range` | Candle Range | ln(H/L): the full range of the candle. |
+| `quanta.features.cyclic_time` | Cyclic Time Encoding | sin and cos of calendar cycles of the candle's START time in a time zone (minute_of_day, hour_of_day, day_of_week, day_of_month, day_of_year, month); two columns per cycle. |
+| `quanta.features.ema` | Exponential Moving Average | EMA_t = a x_t + (1-a) EMA_{t-1}, seeded with the first value; valid from min_periods values (0 = span). |
+| `quanta.features.ew_volatility` | Exponentially Weighted Volatility | sigma_t from sigma^2_t = (1-a) sigma^2_{t-1} + a r_t^2, r_t the log return of the close, seeded with the first return's square; valid after min_periods returns. |
+| `quanta.features.log_relative_volume` | Log Relative Volume | ln((V_t + s) / (mean(V_{t-w..t-1}) + s)) with smoothing s, so a zero volume stays finite. |
+| `quanta.features.log_return` | Log Return | r_t = ln(C_t / C_{t-lag}) within an instrument segment. |
+| `quanta.features.lower_wick` | Lower Wick | ln(min(O,C) / L) or its fraction of the range. |
+| `quanta.features.ma_distance` | Moving Average Distance | ln(C_t / MA_t), MA an SMA (including the current close) or an EMA. |
+| `quanta.features.metadata` | Feature Metadata | Describes a feature series: names, configuration and warm-up per feature, valid counts, first valid row and the segment policy. |
+| `quanta.features.ohlc_log_returns` | OHLC Log Returns | ln(O_t/C_{t-1}), ln(H_t/C_{t-1}), ln(L_t/C_{t-1}) and ln(C_t/C_{t-1}): every price relative to the PREVIOUS close, so the open's overnight jump is kept. |
+| `quanta.features.preview` | Feature Preview | First rows of a feature series as text, a table (timestamp, key and one column per feature; invalid values are null) and per-feature statistics over the valid values. |
+| `quanta.features.relative_volume` | Relative Volume | V_t / mean(V_{t-w..t-1}): the current volume over the average of the previous window (the current candle is not in its own average). |
+| `quanta.features.rolling_sequence` | Rolling Sequence Builder | Streaming counterpart: keeps the last ``context_length`` feature rows of every instrument and outputs the current window as an array [1, L, F] once it is full and valid. |
+| `quanta.features.rolling_std` | Rolling Standard Deviation | Square root of the Rolling Variance. |
+| `quanta.features.rolling_variance` | Rolling Variance | Variance of the last w values (ddof 1 by default), trailing window. |
+| `quanta.features.select` | Feature Select | Keeps (``names``, in the order given) or drops (``exclude``) features. |
+| `quanta.features.sequence_preview` | Sequence Preview | Shows a sample set: shape, features, horizons, counts, ranges and the first samples (observation time, instrument, target time and targets per horizon). |
+| `quanta.features.sequence_validation` | Sequence Validation | Checks a sample set: shape, NaN inside values marked valid, windows crossing instruments / gaps / sessions, chronology inside windows, target resolution after observation, and (with ``train`` / ``val`` / ``test`` connected) the pa |
+| `quanta.features.sequences` | Historical Sequence Builder | Windows of ``context_length`` consecutive feature rows ending at every ``stride``-th candle, per instrument. |
+| `quanta.features.simple_return` | Simple Return | r_t = C_t / C_{t-lag} - 1 within an instrument segment. |
+| `quanta.features.sma` | Simple Moving Average | Mean of the last w values including the current one (trailing, never centered). |
+| `quanta.features.split` | Chronological Dataset Split | Splits by time only (never at random): train before ``val`` before ``test``, cut at shared timestamps across all instruments. |
+| `quanta.features.stack` | Feature Stack | Joins feature series column-wise, in port order a, b, c, ... |
+| `quanta.features.targets` | Prediction Target Builder | Adds targets to a sample set. |
+| `quanta.features.upper_wick` | Upper Wick | ln(H / max(O,C)) or its fraction of the range. |
+| `quanta.features.validation` | Feature Validation | Checks a feature series: no infinite or NaN values where a value is marked valid, NaN where it is not, enough valid values per feature (``min_valid_fraction``), no constant features (warning), and optionally a bound on absolute va |
+| `quanta.features.vol_normalization` | Volatility Normalization | z_t = r_t / max(sigma_{t-1}, epsilon) with sigma_{t-1} the volatility BEFORE r_t is observed, so the scale never contains the return it divides. |
+
 ## quanta.files
 
 Read, write and append text and binary files, file information, directory listing and creation, copy, move, delete, path join/split and a polling file watcher. Standard library only.
@@ -276,6 +322,43 @@ Version 0.1.0; folder `extensions/quanta-logic/`.
 | `quanta.logic.event_or` | Event OR | Fires ``out`` for every event on any input, with the same payload. |
 | `quanta.logic.event_counter` | Event Counter | Counts ``in`` events and publishes the count; ``reset`` sets it to 0. Alias: `quanta.timing.event_counter`. |
 | `quanta.logic.debounce` | Event Debounce | Suppresses bursts of events. |
+
+## quanta.marketdata
+
+Candle and candle-series types, schema adaptation of vendor OHLCV columns, validation, duplicate and gap detection, filters, aggregation, Parquet / CSV / Hugging Face sources and historical replay that emits the same Candle objects a live feed would.
+
+Version 0.1.0; folder `extensions/quanta-market-data/`; [README](../extensions/quanta-market-data/README.md).
+
+- Python dependencies: `pyarrow>=14`, `numpy>=1.24`, `huggingface_hub>=0.24`
+- Requires extensions: `quanta.parquet`
+- Custom types: `quanta.marketdata.candle`, `quanta.marketdata.candles`, `quanta.marketdata.series`
+- Tested: Automated on synthetic fixtures and a fake Hub (tests/test_market_data_extension.py). No real dataset or network access is exercised.
+
+| Node | Name | Summary |
+|---|---|---|
+| `quanta.marketdata.aggregator` | Candle Interval Aggregator | Combines candles into a coarser interval, per instrument: open = first, high = max, low = min, close = last, volume = sum (trade count = sum). |
+| `quanta.marketdata.batch_constructor` | Candle Batch Constructor | A candle batch from columns (lists or NumPy arrays; ``symbol`` may be one string) or from a list of Candles. |
+| `quanta.marketdata.batch_unpack` | Candle Batch Unpack | A candle batch as NumPy arrays, one per column. |
+| `quanta.marketdata.candle_constructor` | Candle Constructor | One Candle from its fields. |
+| `quanta.marketdata.candle_unpack` | Candle Unpack | The fields of a Candle, plus ``ohlc``: a dictionary with ``time`` (epoch seconds, interval start) that Candlestick Plot and other generic nodes understand, and ``end`` (interval end, when the interval is known). |
+| `quanta.marketdata.csv_source` | Candle CSV Source | Reads candles from a local CSV file (header required). |
+| `quanta.marketdata.date_range_filter` | Candle Date Range Filter | Keeps candles whose interval START is in ``[start, end)`` (UTC; text without a zone is read in ``naive_timezone``). |
+| `quanta.marketdata.duplicate_detector` | Candle Duplicate Detector | Finds rows that share an instrument key and a timestamp. |
+| `quanta.marketdata.hf_inspect` | Hugging Face Dataset Inspect | Describes a Hugging Face dataset WITHOUT downloading data: the pinned commit SHA, license, gating, the Parquet files with their sizes, the configs and splits found in the file layout, and (``read_schema``) the column names and typ |
+| `quanta.marketdata.hf_source` | Hugging Face Candle Source | Reads candles from a Hugging Face dataset stored as Parquet. |
+| `quanta.marketdata.missing_detector` | Missing Candle Detector | Finds the candles that are not there, per instrument, and separates gaps from market closures. |
+| `quanta.marketdata.parquet_source` | Candle Parquet Source | Reads candles from a local Parquet file, a directory of files or a Hive-partitioned dataset. |
+| `quanta.marketdata.player` | Candle Batch Player | Plays a candle batch one candle per ``next`` event (for example a clock's tick): the same Candle values a live feed would deliver, but driven by the workflow, so a validated and filtered batch can be replayed. |
+| `quanta.marketdata.preview` | Candle Preview | Shows the first rows of a candle batch and a summary (range, instruments, timestamp meaning) in the editor; outputs the same as text. |
+| `quanta.marketdata.replay` | Historical Market Replay | Historical Market Replay: reads candles (local Parquet or CSV, with the source parameters) and emits them one at a time as Candle values, in time order, with the candle's own time as the virtual time. |
+| `quanta.marketdata.schema_adapter` | Candle Schema Adapter | Turns any Arrow table (from Parquet, CSV, Hugging Face, records ...) into the canonical candle batch. |
+| `quanta.marketdata.series` | Candle Series | The candles of one instrument as a Candle Series. |
+| `quanta.marketdata.series_unpack` | Candle Series Unpack | The candle batch, key, interval and range of a Candle Series. |
+| `quanta.marketdata.sort` | Candle Sort | Stable sort by instrument key then timestamp (``instrument_time``, what series and features need) or by timestamp then instrument key (``time_instrument``, the order of a multi-instrument feed). |
+| `quanta.marketdata.statistics` | Candle Statistics | Descriptive statistics per instrument and overall: candle count, first and last timestamp (interval start), lowest low, highest high, total volume, zero-volume candles, median step between candles, null counts. |
+| `quanta.marketdata.stream` | Candle Stream | Stream guard: takes Candle values from any source, historical or live, and passes on only those that keep the stream valid: per instrument, timestamps must be strictly increasing (older or repeated candles are rejected with a reas |
+| `quanta.marketdata.symbol_filter` | Candle Symbol Filter | Keeps the rows of the listed symbols (or instrument ids, ``field``). |
+| `quanta.marketdata.validator` | Candle Validator | Data quality checks for a candle batch. |
 
 ## quanta.math
 
@@ -421,6 +504,37 @@ Version 0.1.0; folder `extensions/quanta-numpy/`; [README](../extensions/quanta-
 | `quanta.numpy.to_list` | Array to List | Nested Python lists of Python numbers (``tolist``). |
 | `quanta.numpy.from_bytes` | Bytes to Array | Interprets bytes as an array of ``dtype`` without copying (``numpy.frombuffer``): a read-only view of the bytes. |
 | `quanta.numpy.to_bytes` | Array to Bytes | The raw element bytes (C order) in the chosen byte order; ``dtype`` converts first. |
+
+## quanta.parquet
+
+Parquet files and datasets as Arrow tables: schema and metadata inspection, reads with column selection, row filters and limits, streaming of row groups, partitioned datasets, writes and conversion. Memory limits are explicit.
+
+Version 0.1.0; folder `extensions/quanta-parquet/`; [README](../extensions/quanta-parquet/README.md).
+
+- Python dependencies: `pyarrow`, `numpy`
+- Requires extensions: none
+- Custom types: `quanta.parquet.batch`, `quanta.parquet.schema`, `quanta.parquet.table`
+- Tested: Automated (tests/test_parquet_extension.py).
+
+| Node | Name | Summary |
+|---|---|---|
+| `quanta.parquet.concatenate` | Table Concatenate | Stacks tables with the same columns end to end. |
+| `quanta.parquet.filter` | Table Filter | Keeps the rows where the expression is true (null counts as false). |
+| `quanta.parquet.from_numpy` | NumPy to Table | Builds a table from a NumPy array or a dictionary of arrays. |
+| `quanta.parquet.from_records` | Records to Table | Builds a table from a list of dictionaries (rows) or a dictionary of lists (columns). |
+| `quanta.parquet.info` | Parquet File Information | Describes a Parquet file, a folder of files or a glob pattern from the file footers only: no data is read. |
+| `quanta.parquet.preview` | Table Preview | Shows the first ``rows`` rows of a table or batch in the editor and outputs them as text and as Python records; the table itself is not modified or copied. |
+| `quanta.parquet.read` | Parquet Reader | Reads one Parquet file (or a glob pattern of files) into an Arrow table. |
+| `quanta.parquet.read_batches` | Parquet Batch Reader | Streams a Parquet file, folder (partitioned or not) or glob pattern as record batches, one row group at a time, so the dataset can be far larger than memory. |
+| `quanta.parquet.read_dataset` | Parquet Dataset Reader | Reads a folder of Parquet files, recursively, as one Arrow table: the files may be partitioned in Hive style (``symbol=AAPL/year=2024/part-0.parquet``) or by plain folder levels (``partitioning = directory`` with ``partition_colum |
+| `quanta.parquet.rename` | Table Column Rename | Renames columns from a mapping ``{"old": "new"}`` (parameter or input). |
+| `quanta.parquet.schema` | Table Schema | The schema of a table, record batch or schema: the ``schema`` object, column ``names``, a ``types`` dictionary of readable type names and per-column ``info`` (nullable, key-value metadata). |
+| `quanta.parquet.select` | Table Column Select | Keeps (or, with ``mode = drop``, removes) the listed columns, in the listed order. |
+| `quanta.parquet.slice` | Table Slice | Rows ``offset`` to ``offset + length`` (``length`` 0 = to the end; a negative offset counts from the end). |
+| `quanta.parquet.sort` | Table Sort | Stable sort by the listed keys: ``"symbol, timestamp desc"`` (ascending unless ``desc``). |
+| `quanta.parquet.to_numpy` | Table to NumPy | Columns of a table as NumPy arrays. |
+| `quanta.parquet.to_records` | Table to Records | Python records: a list of dictionaries, one per row (``orient = rows``), or a dictionary of lists (``columns``). |
+| `quanta.parquet.write` | Parquet Writer | Writes Arrow tables or record batches to Parquet. |
 
 ## quanta.process
 

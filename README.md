@@ -99,6 +99,7 @@ In the editor, open **Extensions → Install**, point to the directory, and revi
 - [Visualization and dashboard](docs/VISUALIZATION.md): display kinds, controls, dashboard layout.
 - [Extension development](docs/EXTENSION_DEVELOPMENT.md): public Python SDK and distribution.
 - [Extension catalog](docs/EXTENSIONS.md): every bundled extension, its nodes, types, dependencies and what was tested.
+- [Market data, features and PyTorch](docs/MARKET.md) and [PyTorch and devices](docs/TORCH.md): four optional extensions, data contracts, math, examples, hardware verification status.
 - [Architecture](docs/ARCHITECTURE.md): internal boundaries and design decisions.
 - [Contributing](CONTRIBUTING.md): setup, testing and pull requests.
 - [Security](SECURITY.md): local trust model and vulnerability reporting.
@@ -109,6 +110,7 @@ In the editor, open **Extensions → Install**, point to the directory, and revi
 - Extensions share the host's Python environment. Conflicting requirements can block installation. Changes to already imported packages or code may require restarting, and package changes are not rolled back if a later step fails.
 - System prerequisites are checked, not installed. Cancelling a synchronous thread cannot forcibly stop it. Deterministic scheduling does not make random code or external I/O reproducible.
 - Distributed execution, custom frontend extensions, and node result caching are not implemented.
+- CUDA, ROCm, MPS and XPU support in `quanta-torch` is implemented but unverified on real hardware; the market examples use synthetic data and no real dataset was inspected (docs/MARKET.md).
 - Hardware nodes (serial, USB and HID, audio, cameras) were tested against simulated devices only; see the manual test steps in the [user guide](docs/USER_GUIDE.md#manual-tests-with-real-hardware).
 - Plots have no zoom or pan, and the dashboard is a single page per workflow.
 

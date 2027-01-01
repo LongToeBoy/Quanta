@@ -52,4 +52,7 @@
 - Editor: application menu bar (File, Edit, View, Help) with keyboard navigation; Save as, select all, fit view, zoom, log toggle, keyboard shortcuts and About. Ctrl/Cmd+S saves.
 - Palette: categories and sub-categories (`Logic/Events`) start collapsed and open while searching; node counts per category. View → Node Palette hides categories, extensions or node types from the palette only, remembered in the browser, with a hidden count and Restore default palette visibility.
 
+- `quanta-parquet` (17 nodes), `quanta-market-data` (23 nodes: candle types, schema adapter, validation, gap/duplicate detection, aggregation, Parquet/CSV/Hugging Face sources, historical replay), `quanta-market-features` (29 nodes: causal features with identical batch and streaming results, sequences, targets, chronological split with purge and embargo) and `quanta-torch` (60 nodes: hardware-independent device management, tensors, models, training, portable checkpoints). No core changes. See docs/MARKET.md and docs/TORCH.md.
+- Four new examples: `example-market-inspection`, `example-market-features`, `example-market-training-data` (synthetic data in `examples-data/`) and `example-torch-verification`.
+
 Python package/API version: `0.1.0a0` (PEP 440). Workflow schema stays at version `1`; the existing `0.1.0` extension compatibility baseline is unchanged.
