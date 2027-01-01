@@ -18,6 +18,7 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
 }
 
 export const api = {
+  health: () => req<{ ok: boolean; version: string }>('GET', '/api/health'),
   nodes: () => req<NodeDef[]>('GET', '/api/nodes'),
   types: () => req<{ types: TypeInfo[]; compatibility: unknown[] }>('GET', '/api/types'),
   extensions: () => req<any>('GET', '/api/extensions'),

@@ -45,6 +45,7 @@ function newWf() {
 }
 
 async function save() {
+  if (busy.value) return
   const name = saveName.value.trim() || workflow.meta.id
   if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(name)) { message.value = 'Use letters, digits, dot, dash or underscore for the file name.'; return }
   busy.value = true
@@ -54,6 +55,13 @@ async function save() {
     message.value = `Saved ${name}.json`
     await refresh()
   } catch (e: any) { message.value = e.message } finally { busy.value = false }
+}
+
+async function saveAs() {
+  const name = prompt('Save as (file name)', saveName.value.trim() || workflow.meta.id)?.trim()
+  if (!name) return
+  saveName.value = name
+  await save()
 }
 
 async function run() {
@@ -71,6 +79,8 @@ async function trusted() {
   if (options) await runtime.run(workflow.toDoc(), options)
 }
 
+defineExpose({ files, refresh, open, newWf, save, saveAs })
+
 function statusText() {
   const s = runtime.status
   if (s === 'idle') return ''
@@ -82,7 +92,6 @@ function statusText() {
 
 <template>
   <div class="toolbar">
-    <strong class="brand">QUANTA</strong>
     <select :value="workflow.fileName" @change="open(($event.target as HTMLSelectElement).value)" @focus="refresh">
       <option value="">Open workflow</option>
       <option v-for="f in files" :key="f.name" :value="f.name" :disabled="!!f.error" :title="f.error || f.title">{{ f.name }}{{ f.error ? ' (broken)' : '' }}</option>
@@ -132,7 +141,6 @@ function statusText() {
 
 <style scoped>
 .toolbar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
-.brand { letter-spacing: .12em; margin-right: 6px; }
 .name { width: 140px; }
 .num { width: 70px; }
 label { display: flex; align-items: center; gap: 4px; color: var(--muted); }

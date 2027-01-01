@@ -16,18 +16,7 @@ export const useCatalog = defineStore('catalog', () => {
 
   const byId = computed(() => new Map(nodes.value.map((n) => [n.identifier, n])))
   const typeById = computed(() => new Map(types.value.map((t) => [t.id, t])))
-  const categories = computed(() => {
-    const groups = new Map<string, NodeDef[]>()
-    for (const n of nodes.value) {
-      if (n.flags?.structural) continue
-      const c = n.category || 'Other'
-      if (!groups.has(c)) groups.set(c, [])
-      groups.get(c)!.push(n)
-    }
-    return [...groups.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([name, items]) => ({ name, items: items.sort((a, b) => a.display_name.localeCompare(b.display_name)) }))
-  })
+  const paletteNodes = computed(() => nodes.value.filter((n) => !n.flags?.structural))
 
   async function load() {
     try {
@@ -44,5 +33,5 @@ export const useCatalog = defineStore('catalog', () => {
     return (type && typeById.value.get(type)?.color) || '#9e9e9e'
   }
 
-  return { nodes, types, error, byId, typeById, categories, load, color }
+  return { nodes, types, error, byId, typeById, paletteNodes, load, color }
 })

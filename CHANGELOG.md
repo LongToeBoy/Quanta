@@ -48,5 +48,8 @@
 - `docs/EXTENSIONS.md`: catalog of all bundled extensions, nodes, custom types, aliases, dependencies and what was tested. `SECURITY.md` gains a defaults table and details on code trust, recordings, USB, listeners and the installer.
 - Spectrum Plot `input = spectrum` plots a precomputed magnitude array; plots show complex values as their magnitude instead of dropping the imaginary part.
 - Fix: Serial Receive Stream no longer fails when a run is cancelled before it started.
+- Editor: copy, cut and paste of selected nodes with the connections between them (Ctrl/Cmd+C, X, V and the Edit menu). Parameters, interfaces, disabled state and fully selected groups are kept; pasted nodes get new ids, keep their layout, become the selection and step further away with each paste. Subgraph nodes bring their definitions, renamed when a different definition has the same id. Works across workflows and browser tabs.
+- Editor: application menu bar (File, Edit, View, Help) with keyboard navigation; Save as, select all, fit view, zoom, log toggle, keyboard shortcuts and About. Ctrl/Cmd+S saves.
+- Palette: categories and sub-categories (`Logic/Events`) start collapsed and open while searching; node counts per category. View → Node Palette hides categories, extensions or node types from the palette only, remembered in the browser, with a hidden count and Restore default palette visibility.
 
 Python package/API version: `0.1.0a0` (PEP 440). Workflow schema stays at version `1`; the existing `0.1.0` extension compatibility baseline is unchanged.

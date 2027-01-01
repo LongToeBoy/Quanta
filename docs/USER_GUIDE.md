@@ -4,12 +4,28 @@ Start the backend and build the UI as described in the [README](../README.md). O
 
 ## Build a workflow
 
-1. Click **New**. Search the palette, then drag a node onto the canvas or double-click a node in the palette. Drag empty canvas to pan, scroll to zoom, or use the canvas controls and minimap.
+1. Click **New**. Palette categories start collapsed; click one to open it, or search, which opens every category with a match. Drag a node onto the canvas or double-click a node in the palette. Drag empty canvas to pan, scroll to zoom, or use the canvas controls and minimap.
 2. Add two **Constant** nodes, an **Add** node and a **Display** node. Drag `value` from the constants to `a` and `b` on Add. Connect `result` to Display's `value`. Inputs accept one data connection each. Delete a selected node or connection with Delete or Backspace.
 3. Select each Constant and set its value in the inspector, for example `2` and `3`. With default Add settings, the output is `5`. Select Display or open the log to inspect the result after **Run**.
-4. Set a file name in the toolbar and click **Save**. The default save directory is `workflows/`, configurable with `quanta serve --workflows PATH`. Use **Open workflow** to reopen a saved graph. Save bundled examples under new names to leave the originals intact. A workflow records extension requirements but does not contain or install extension code.
+4. Set a file name in the toolbar and click **Save** (or use **File → Save**, Ctrl+S). The default save directory is `workflows/`, configurable with `quanta serve --workflows PATH`. Use **Open workflow** to reopen a saved graph. Save bundled examples under new names to leave the originals intact. A workflow records extension requirements but does not contain or install extension code.
 
 The backend checks the graph as you edit. The toolbar shows errors and warnings; the inspector lists issues when no node is selected. Fix errors before starting a run. If a node type is missing, check the extension inventory before editing the graph. Warnings, such as event cycles, may be intentional, but you should understand their impact.
+
+## Menu bar
+
+The menu bar above the toolbar holds the editor's commands. **File** creates, opens and saves workflows (**Save as** asks for a new file name) and opens **Extensions**. **Edit** cuts, copies, pastes, deletes and selects all. **View** switches between the editor and the dashboard, fits or zooms the canvas, shows the log and customizes the palette. **Help** opens this guide, the keyboard shortcuts and the backend version. The toolbar keeps its buttons, including **Run** and **Cancel**.
+
+Use the arrow keys to move through the menus, Enter or Space to choose, and Escape or a click elsewhere to close them.
+
+## Copy and paste
+
+Select nodes and press Ctrl+C (Cmd+C on macOS), Ctrl+X to cut, and Ctrl+V to paste, or use the **Edit** menu. A copy includes the selected nodes with their parameters, ports, titles and disabled state, and only the connections whose two ends are both selected. Groups whose members are all selected come along; selecting a group's frame copies its members. Group Input and Group Output are not copied.
+
+The pasted nodes keep their relative positions, get new ids, and become the selection. In the same graph, each paste lands one step further from the original; after a cut, the first paste goes back to the original place. In another workflow or subgraph, the first paste is centered in the view. A copied subgraph node brings its definition: an identical definition already in the workflow is reused, and a different one with the same id is added under a new id. The clipboard also works across browser tabs. There is no undo; delete pasted nodes to remove them.
+
+## Customize the palette
+
+Choose **View → Node Palette → Customize** to choose which categories, sub-categories, extensions and node types the palette shows. The palette shows how many node types are hidden; click that note to change the settings. **Restore default palette visibility** shows everything again. The settings are stored in this browser and only affect the palette: extensions stay enabled, and workflows that use hidden node types open and run as before. **Expand all categories** and **Collapse all categories** open or close the palette's categories for this browser session.
 
 ## Control execution
 

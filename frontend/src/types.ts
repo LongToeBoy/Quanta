@@ -17,6 +17,8 @@ export interface NodeDef {
   /** Declarative UI widget (quanta.controls and any extension): drawn on the node and the dashboard. */
   widget?: { kind: string; parameter?: string; event: string; options?: string } | null
   owner?: string
+  /** Id of the extension that registered the node ("core" for built-ins). */
+  extension?: string
 }
 /** One port of a dynamic interface. `id` stays the same across renames. */
 export interface PortSpec {

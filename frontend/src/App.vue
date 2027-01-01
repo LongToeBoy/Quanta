@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, markRaw, onMounted, ref } from 'vue'
+import { computed, markRaw, onMounted, onUnmounted, ref } from 'vue'
 import { VueFlow, useVueFlow } from '@vue-flow/core'
 import type { Connection, EdgeChange, NodeChange, NodeDragEvent, NodeMouseEvent } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
@@ -12,6 +12,14 @@ import Inspector from './components/Inspector.vue'
 import Toolbar from './components/Toolbar.vue'
 import Extensions from './components/Extensions.vue'
 import Dashboard from './components/Dashboard.vue'
+import MenuBar from './components/MenuBar.vue'
+import PaletteSettings from './components/PaletteSettings.vue'
+import HelpDialog from './components/HelpDialog.vue'
+import { usePalette } from './stores/palette'
+import { allPaths, buildTree } from './editor/palette'
+import { clipBounds, parseClip, pastePosition } from './editor/clipboard'
+import type { Clip } from './editor/clipboard'
+import type { Menu } from './editor/menu'
 import { useDashboard } from './stores/dashboard'
 import { api } from './api'
 import { useCatalog } from './stores/catalog'
@@ -23,7 +31,13 @@ import { useRuntime } from './stores/runtime'
 const catalog = useCatalog()
 const workflow = useWorkflow()
 const runtime = useRuntime()
-const { screenToFlowCoordinate, fitView, setCenter, findNode, getSelectedNodes, addSelectedNodes, removeSelectedNodes } = useVueFlow()
+const {
+  screenToFlowCoordinate, fitView, setCenter, findNode, getNodes, getEdges, getSelectedNodes, getSelectedEdges,
+  addSelectedNodes, removeSelectedNodes, removeSelectedEdges, zoomIn, zoomOut,
+} = useVueFlow()
+const paletteState = usePalette()
+const toolbar = ref<InstanceType<typeof Toolbar> | null>(null)
+const help = ref<'shortcuts' | 'about' | null>(null)
 const nodeTypes = { quanta: markRaw(QuantaNode), qgroup: markRaw(QuantaGroup) } as any
 const toast = ref<string | null>(null)
 const canvas = ref<HTMLElement | null>(null)
@@ -264,13 +278,172 @@ function onLoaded() {
   setTimeout(() => fitView({ padding: 0.2 }), 50)
 }
 
+// ----- clipboard -----
+/** Pastes since the last copy, so repeated pastes step away from the original; a cut pastes back in place first. */
+const clip = ref<{ data: Clip; text: string; source: string; pastes: number } | null>(null)
+const graphKey = () => `${workflow.fileName}|${workflow.meta.id}|${workflow.container ?? ''}`
+
+function selectedParts() {
+  const sel = getSelectedNodes.value
+  return {
+    nodes: sel.filter((n) => n.type === 'quanta').map((n) => n.id),
+    groups: sel.filter((n) => n.type === 'qgroup').map((n) => n.id),
+    edges: getSelectedEdges.value.map((e) => e.id),
+  }
+}
+const hasSelection = computed(() => getSelectedNodes.value.length > 0 || getSelectedEdges.value.length > 0)
+
+/** Copies the selection into the app clipboard; returns its text for the system clipboard. */
+function copySelected(cut = false): string | null {
+  const sel = selectedParts()
+  const data = workflow.copy(sel.nodes, sel.groups)
+  if (!data) return null
+  const text = JSON.stringify(data)
+  clip.value = { data, text, source: graphKey(), pastes: cut ? -1 : 0 }
+  if (cut) workflow.removeItems(data.nodes.map((n) => n.id), sel.edges, data.groups.map((g) => GROUP_PREFIX + g.id))
+  return text
+}
+
+function pasteClipboard(text?: string | null) {
+  const other = parseClip(text)
+  if (other && text !== clip.value?.text) clip.value = { data: other, text: text!, source: '', pastes: 0 }
+  const c = clip.value
+  if (!c) { flash('Nothing to paste. Select nodes and copy them first.'); return }
+  c.pastes++
+  const r = canvas.value?.getBoundingClientRect()
+  const mid = r ? screenToFlowCoordinate({ x: r.left + r.width / 2, y: r.top + r.height / 2 }) : { x: 0, y: 0 }
+  removeSelectedNodes(getSelectedNodes.value)
+  removeSelectedEdges(getSelectedEdges.value)
+  const ids = workflow.paste(c.data, pastePosition(clipBounds(c.data), c.pastes, c.source === graphKey(), mid))
+  workflow.selected = ids.length === 1 ? ids[0] : null
+}
+
+function deleteSelected() {
+  const sel = selectedParts()
+  workflow.removeItems(sel.nodes, sel.edges, sel.groups)
+}
+// addSelectedNodes and addSelectedEdges each clear the other kind, so both are flagged directly
+function selectAll() {
+  for (const n of getNodes.value) n.selected = true
+  for (const e of getEdges.value) e.selected = true
+}
+
+function writeSystemClipboard(text: string) {
+  try { void navigator.clipboard?.writeText(text).catch(() => {}) } catch { /* no clipboard access */ }
+}
+async function readSystemClipboard(): Promise<string | null> {
+  try { return (await navigator.clipboard?.readText()) ?? null } catch { return null }
+}
+function menuCopy(cut = false) { const t = copySelected(cut); if (t) writeSystemClipboard(t) }
+async function menuPaste() { pasteClipboard(await readSystemClipboard()) }
+
+const dialogOpen = () => showExtensions.value || paletteState.customizing || !!help.value
+function editable(t: EventTarget | null) {
+  const el = t as HTMLElement | null
+  return !!el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))
+}
+/** Canvas shortcuts apply outside text fields and dialogs, in the editor, and never over a text selection. */
+function canvasShortcut(e: Event, needsNoText = false) {
+  if (view.value !== 'editor' || dialogOpen() || editable(e.target)) return false
+  return !needsNoText || !window.getSelection()?.toString()
+}
+function onCopy(e: ClipboardEvent, cut = false) {
+  if (!canvasShortcut(e, true)) return
+  const text = copySelected(cut)
+  if (!text) return
+  e.preventDefault()
+  e.clipboardData?.setData('text/plain', text)
+}
+function onPaste(e: ClipboardEvent) {
+  if (!canvasShortcut(e)) return
+  const text = e.clipboardData?.getData('text/plain') ?? null
+  if (!parseClip(text) && !clip.value) return
+  e.preventDefault()
+  pasteClipboard(text)
+}
+function onKeydown(e: KeyboardEvent) {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return
+  const k = e.key.toLowerCase()
+  if (k === 's' && !dialogOpen()) { e.preventDefault(); void toolbar.value?.save() }
+  else if (k === 'a' && !e.shiftKey && canvasShortcut(e)) { e.preventDefault(); selectAll() }
+}
+const onCut = (e: ClipboardEvent) => onCopy(e, true)
+onMounted(() => {
+  document.addEventListener('copy', onCopy as EventListener)
+  document.addEventListener('cut', onCut as EventListener)
+  document.addEventListener('paste', onPaste as EventListener)
+  window.addEventListener('keydown', onKeydown)
+})
+onUnmounted(() => {
+  document.removeEventListener('copy', onCopy as EventListener)
+  document.removeEventListener('cut', onCut as EventListener)
+  document.removeEventListener('paste', onPaste as EventListener)
+  window.removeEventListener('keydown', onKeydown)
+})
+
+// ----- menu bar -----
+const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'
+const GUIDE = 'https://github.com/LongToeBoy/QUANTA/blob/main/docs/USER_GUIDE.md'
+const menus = computed<Menu[]>(() => {
+  const editor = view.value === 'editor'
+  const files = toolbar.value?.files ?? []
+  return [
+    { label: 'File', items: [
+      { label: 'New', run: () => toolbar.value?.newWf() },
+      { label: 'Open', items: files.length
+        ? files.map((f) => ({ label: f.error ? `${f.name} (broken)` : f.name, disabled: !!f.error, checked: f.name === workflow.fileName, run: () => toolbar.value?.open(f.name) }))
+        : [{ label: 'No saved workflows', disabled: true }] },
+      { separator: true },
+      { label: workflow.dirty ? 'Save*' : 'Save', shortcut: `${mod}S`, run: () => toolbar.value?.save() },
+      { label: 'Save as...', run: () => toolbar.value?.saveAs() },
+      { separator: true },
+      { label: 'Extensions...', run: () => { showExtensions.value = true } },
+    ] },
+    { label: 'Edit', items: [
+      { label: 'Cut', shortcut: `${mod}X`, disabled: !editor || !hasSelection.value, run: () => menuCopy(true) },
+      { label: 'Copy', shortcut: `${mod}C`, disabled: !editor || !hasSelection.value, run: () => menuCopy() },
+      { label: 'Paste', shortcut: `${mod}V`, disabled: !editor, run: menuPaste },
+      { label: 'Delete', shortcut: 'Del', disabled: !editor || !hasSelection.value, run: deleteSelected },
+      { separator: true },
+      { label: 'Select all', shortcut: `${mod}A`, disabled: !editor, run: selectAll },
+    ] },
+    { label: 'View', items: [
+      { label: 'Editor', checked: editor, run: () => setView('editor') },
+      { label: 'Dashboard', checked: !editor, run: () => setView('dashboard') },
+      { separator: true },
+      { label: 'Fit view', disabled: !editor, run: () => { fitView({ padding: 0.2, duration: 200 }) } },
+      { label: 'Zoom in', disabled: !editor, run: () => { zoomIn({ duration: 150 }) } },
+      { label: 'Zoom out', disabled: !editor, run: () => { zoomOut({ duration: 150 }) } },
+      { separator: true },
+      { label: 'Log', checked: showLog.value, run: () => { showLog.value = !showLog.value } },
+      { label: 'Node Palette', items: [
+        { label: 'Customize...', run: () => { paletteState.customizing = true } },
+        { label: 'Expand all categories', run: () => paletteState.setExpanded([...allPaths(buildTree(catalog.paletteNodes)), '__composites']) },
+        { label: 'Collapse all categories', run: () => paletteState.setExpanded([]) },
+        { separator: true },
+        { label: 'Restore default palette visibility', run: () => paletteState.restoreDefaults() },
+      ] },
+    ] },
+    { label: 'Help', items: [
+      { label: 'User guide', run: () => { window.open(GUIDE, '_blank', 'noopener') } },
+      { label: 'Keyboard shortcuts', run: () => { help.value = 'shortcuts' } },
+      { separator: true },
+      { label: 'About QUANTA', run: () => { help.value = 'about' } },
+    ] },
+  ]
+})
+function onMenuOpened(i: number) { if (menus.value[i]?.label === 'File') void toolbar.value?.refresh() }
+
 const recentLogs = computed(() => runtime.logs.slice(-200).reverse())
 const lastLog = computed(() => runtime.logs[runtime.logs.length - 1])
 </script>
 
 <template>
   <div class="app" :class="{ dashboard: view === 'dashboard' }">
-    <header><Toolbar :view="view" @view="setView" @loaded="onLoaded" @issues="workflow.selected = null" @extensions="showExtensions = true" /></header>
+    <header>
+      <div class="menu-row"><strong class="brand">QUANTA</strong><MenuBar :menus="menus" @opened="onMenuOpened" /></div>
+      <Toolbar ref="toolbar" :view="view" @view="setView" @loaded="onLoaded" @issues="workflow.selected = null" @extensions="showExtensions = true" />
+    </header>
     <main v-if="view === 'dashboard'" class="dash-area"><Dashboard @edit="editNode" /></main>
     <aside v-show="view === 'editor'" class="side left"><Palette ref="palette" @add="addAt" @composite="addComposite" /></aside>
     <main v-show="view === 'editor'" ref="canvas" class="canvas" @dragover.prevent @drop.prevent="onDrop" @click="menu = null">
@@ -330,10 +503,14 @@ const lastLog = computed(() => runtime.logs[runtime.logs.length - 1])
       </div>
     </footer>
     <Extensions v-if="showExtensions" @close="showExtensions = false" />
+    <PaletteSettings v-if="paletteState.customizing" @close="paletteState.customizing = false" />
+    <HelpDialog v-if="help" :kind="help" :mod="mod" @close="help = null" />
   </div>
 </template>
 
 <style scoped>
+.menu-row { display: flex; align-items: center; gap: 4px; padding: 2px 10px; background: var(--panel); border-bottom: 1px solid var(--border); }
+.brand { letter-spacing: .12em; margin-right: 8px; font-size: 12px; }
 .dash-area { grid-column: 1 / 4; min-height: 0; min-width: 0; overflow: hidden; background: var(--bg); }
 .crumbs { position: absolute; top: 8px; left: 8px; z-index: 5; display: flex; gap: 6px; align-items: center;
   background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; }

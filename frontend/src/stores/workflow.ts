@@ -8,6 +8,8 @@ import type {
   WorkflowDoc, WorkflowMeta,
 } from '../types'
 import { CONTROL_IN, CONTROL_OUT, GROUP_INPUT, GROUP_OUTPUT, SUBGRAPH, useCatalog } from './catalog'
+import { copySelection, pasteClip } from '../editor/clipboard'
+import type { Clip } from '../editor/clipboard'
 
 export type FlowNode = Node<{ inst?: NodeInstance; group?: GroupDoc }>
 export type FlowEdge = Edge<{ conn: ConnectionDoc }>
@@ -338,6 +340,32 @@ export const useWorkflow = defineStore('workflow', () => {
     return s
   }
 
+  // ----- clipboard -----
+  /** `groupFlowIds` are canvas ids of selected groups (with the group: prefix). */
+  function copy(nodeIds: string[], groupFlowIds: string[] = []): Clip | null {
+    const groupIds = groupFlowIds.map((id) => id.slice(GROUP_PREFIX.length))
+    return copySelection(currentGraph(), nodeIds, groupIds, toDoc().subgraphs ?? {})
+  }
+  /** Adds the clip, selected, to the open graph with its top-left corner at `at`; returns the new node ids. */
+  function paste(clip: Clip, at: { x: number; y: number }): string[] {
+    const p = pasteClip(clip, {
+      nodeIds: flowNodes.value.map((n) => n.id), connectionIds: edges.value.map((e) => e.id),
+      groupIds: groupNodes.value.map((n) => n.data!.group!.id), subgraphs: toDoc().subgraphs ?? {},
+    }, at)
+    if (Object.keys(p.subgraphs).length) meta.value = { ...meta.value, subgraphs: { ...meta.value.subgraphs, ...p.subgraphs } }
+    const sel = <T>(x: T) => ({ ...x, selected: true })
+    nodes.value = [...p.groups.map(toGroupNode), ...nodes.value, ...p.nodes.map((n) => sel(toFlowNode(n)))]
+    edges.value = [...edges.value, ...p.connections.map((c) => sel(toFlowEdge(c)))]
+    return p.nodes.map((n) => n.id)
+  }
+  function removeItems(nodeIds: string[], edgeIds: string[], groupFlowIds: string[] = []) {
+    const drop = new Set([...nodeIds, ...groupFlowIds])
+    const dropEdges = new Set(edgeIds)
+    nodes.value = nodes.value.filter((n) => !drop.has(n.id))
+    edges.value = edges.value.filter((e) => !dropEdges.has(e.id) && !drop.has(e.source) && !drop.has(e.target))
+    if (selected.value && drop.has(selected.value)) selected.value = null
+  }
+
   // ----- visual groups (ui.groups; no effect on execution) -----
   function group(id: string | null): GroupDoc | undefined {
     return id ? nodes.value.find((n) => n.id === id && n.type === 'qgroup')?.data?.group : undefined
@@ -450,6 +478,6 @@ export const useWorkflow = defineStore('workflow', () => {
     load, applyDoc, newWorkflow, toDoc, addNode, removeNode, addConnection, instance, setParam, resetParam, setTiming,
     connectedPorts, validateNow, validateSoon, save, open, enter, exitTo, defNodes, updateDef,
     portsOf, portKind, portType, interfaceFor, isStructural, flatId,
-    group, addGroup, updateGroup, removeGroup, moveMembers,
+    group, addGroup, updateGroup, removeGroup, moveMembers, copy, paste, removeItems,
   }
 })
