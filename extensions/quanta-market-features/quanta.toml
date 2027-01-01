@@ -1,0 +1,13 @@
+[extension]
+id = "quanta.features"
+name = "QUANTA market features"
+version = "0.1.0"
+author = "QUANTA"
+description = "Causal candle features with identical streaming and batch results (returns, volatility, volume, moving averages, candle shape, cyclic time), a feature-series type, rolling and historical sequence windows, prediction targets, chronological splits with purging and embargo, batches and leakage checks. Domain-agnostic about what the features are used for; contains no model, strategy or broker."
+license = "MIT"
+repository = ""
+quanta = ">=0.1,<0.2"
+entry = "__init__:register"
+python_dependencies = ["numpy>=1.24", "pyarrow>=14"]
+requires = { "quanta.marketdata" = ">=0.1", "quanta.numpy" = ">=0.1" }
+capabilities = []
