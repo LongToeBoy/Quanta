@@ -15,17 +15,20 @@ import Dashboard from './components/Dashboard.vue'
 import MenuBar from './components/MenuBar.vue'
 import PaletteSettings from './components/PaletteSettings.vue'
 import HelpDialog from './components/HelpDialog.vue'
+import ConnectMenu from './components/ConnectMenu.vue'
 import { usePalette } from './stores/palette'
 import { allPaths, buildTree } from './editor/palette'
 import { clipBounds, parseClip, pastePosition } from './editor/clipboard'
 import type { Clip } from './editor/clipboard'
 import type { Menu } from './editor/menu'
+import { INVALID, bezierPath, dropTarget, nearestWithin, opensMenu, placeNode, planRewire, rewireEdge } from './editor/connect'
+import type { Point, PortRef, RewireDrop, Side } from './editor/connect'
 import { useDashboard } from './stores/dashboard'
 import { api } from './api'
 import { useCatalog } from './stores/catalog'
 import { GROUP_PREFIX, useWorkflow } from './stores/workflow'
 import { SUBGRAPH } from './stores/catalog'
-import type { CompositeInfo } from './types'
+import type { CompatibleNode, CompositeInfo } from './types'
 import { useRuntime } from './stores/runtime'
 
 const catalog = useCatalog()
@@ -33,7 +36,7 @@ const workflow = useWorkflow()
 const runtime = useRuntime()
 const {
   screenToFlowCoordinate, fitView, setCenter, findNode, getNodes, getEdges, getSelectedNodes, getSelectedEdges,
-  addSelectedNodes, removeSelectedNodes, removeSelectedEdges, zoomIn, zoomOut,
+  addSelectedNodes, removeSelectedNodes, removeSelectedEdges, zoomIn, zoomOut, findEdge, nodesConnectable, connectionRadius,
 } = useVueFlow()
 const paletteState = usePalette()
 const toolbar = ref<InstanceType<typeof Toolbar> | null>(null)
@@ -83,8 +86,8 @@ function isValidConnection(c: Connection): boolean {
 }
 
 async function onConnect(c: Connection) {
+  connectedInDrag = true
   if (!c.sourceHandle || !c.targetHandle) return
-  const kind = workflow.portKind(c.target, c.targetHandle, 'in')
   const s = workflow.instance(c.source), t = workflow.instance(c.target)
   if (!s || !t) return
   try {
@@ -92,12 +95,161 @@ async function onConnect(c: Connection) {
       source_interface: workflow.interfaceFor(s), target_interface: workflow.interfaceFor(t) })
     if (!r.ok) { flash(r.reason ?? 'These ports cannot be connected.'); return }
   } catch (e: any) { flash(e.message); return }
-  if (kind === 'data') {
-    // a data input takes one connection: the new one replaces the old one
-    workflow.edges = workflow.edges.filter((e) => !(e.target === c.target && e.targetHandle === c.targetHandle))
-  }
-  workflow.addConnection({ id: `c_${Date.now().toString(36)}`, source: { node: c.source, port: c.sourceHandle }, target: { node: c.target, port: c.targetHandle } })
+  workflow.connect({ node: c.source, port: c.sourceHandle }, { node: c.target, port: c.targetHandle })
 }
+
+// ----- a port dragged to empty canvas opens a menu of compatible nodes -----
+type DragFrom = PortRef & { side: Side }
+const connectMenu = ref<{ x: number; y: number; at: Point; from: DragFrom; nodes: CompatibleNode[] | null; error: string | null } | null>(null)
+let dragFrom: DragFrom | null = null
+let connectedInDrag = false
+let menuSeq = 0
+
+function eventPoint(e: MouseEvent | TouchEvent): Point {
+  const t = 'changedTouches' in e ? e.changedTouches[0] : undefined
+  return t ? { x: t.clientX, y: t.clientY } : { x: (e as MouseEvent).clientX, y: (e as MouseEvent).clientY }
+}
+function onConnectStart(p: { nodeId?: string; handleId: string | null; handleType?: 'source' | 'target' }) {
+  connectedInDrag = false
+  dragFrom = p.nodeId && p.handleId && p.handleType ? { node: p.nodeId, port: p.handleId, side: p.handleType === 'source' ? 'out' : 'in' } : null
+}
+function onConnectEnd(e?: MouseEvent | TouchEvent) {
+  const from = dragFrom
+  dragFrom = null
+  if (!from || !e || !nodesConnectable.value) return
+  const p = eventPoint(e)
+  if (opensMenu(dropTarget(document.elementFromPoint(p.x, p.y)), connectedInDrag)) void openConnectMenu(from, p)
+}
+async function openConnectMenu(from: DragFrom, p: Point) {
+  const inst = workflow.instance(from.node)
+  if (!inst) return
+  const mine = ++menuSeq
+  connectMenu.value = { x: p.x, y: p.y, at: screenToFlowCoordinate(p), from, nodes: null, error: null }
+  try {
+    const r = await api.compatibleNodes({ type: inst.type, port: from.port, side: from.side, interface: workflow.interfaceFor(inst) })
+    if (mine === menuSeq && connectMenu.value) connectMenu.value.nodes = r.nodes
+  } catch (e: any) {
+    if (mine === menuSeq && connectMenu.value) connectMenu.value.error = e.message
+  }
+}
+function closeConnectMenu() { menuSeq++; connectMenu.value = null }
+
+/** The node is created only after the backend accepts the connection. */
+async function createFromMenu(type: string, port: string) {
+  const m = connectMenu.value
+  closeConnectMenu()
+  const inst = m && workflow.instance(m.from.node)
+  if (!m || !inst) return
+  const fixed = { type: inst.type, port: m.from.port, iface: workflow.interfaceFor(inst) }
+  const made = { type, port, iface: null }
+  const [s, t] = m.from.side === 'out' ? [fixed, made] : [made, fixed]
+  try {
+    const r = await api.checkConnection({ source_type: s.type, source_port: s.port, target_type: t.type, target_port: t.port,
+      source_interface: s.iface, target_interface: t.iface })
+    if (!r.ok) { flash(r.reason ?? INVALID); return }
+  } catch (e: any) { flash(e.message); return }
+  if (!workflow.instance(m.from.node)) return
+  workflow.createConnectedNode(type, placeNode(m.from.side, m.at), { node: m.from.node, port: m.from.port }, m.from.side, port)
+}
+
+// ----- dragging from an occupied data input moves that connection's target end -----
+const rewiring = ref<{ edge: string; source: PortRef; target: PortRef; from: Point; to: Point; color: string } | null>(null)
+/** Hidden while it is being dragged or checked; shown again unless it is rewired or disconnected. */
+let pendingEdge: string | null = null
+
+function setEdgeHidden(id: string, hidden: boolean) {
+  const e = findEdge(id)
+  if (!e) return
+  if (hidden) e.hidden = true
+  else delete e.hidden
+}
+function restoreEdge(id: string) { setEdgeHidden(id, false); pendingEdge = null }
+function handleEl(node: string, port: string, type: 'source' | 'target') {
+  return canvas.value?.querySelector<HTMLElement>(`.vue-flow__handle.${type}[data-nodeid="${CSS.escape(node)}"][data-handleid="${CSS.escape(port)}"]`) ?? null
+}
+const centreOf = (r: DOMRect): Point => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 })
+
+function onCanvasMouseDown(e: MouseEvent) {
+  if (e.button !== 0 || rewiring.value || pendingEdge || !nodesConnectable.value) return
+  const h = (e.target as Element | null)?.closest?.<HTMLElement>('.vue-flow__handle.target')
+  const node = h?.dataset.nodeid, port = h?.dataset.handleid
+  if (!node || !port) return
+  const edge = rewireEdge(workflow.edges, node, port, workflow.portKind(node, port, 'in'))
+  if (!edge) return
+  // keep Vue Flow from starting a second connection into this input
+  e.preventDefault()
+  e.stopPropagation()
+  const source = { node: edge.source, port: edge.sourceHandle ?? '' }
+  const src = handleEl(source.node, source.port, 'source')
+  pendingEdge = edge.id
+  setEdgeHidden(edge.id, true)
+  rewiring.value = {
+    edge: edge.id, source, target: { node, port }, to: { x: e.clientX, y: e.clientY },
+    from: src ? centreOf(src.getBoundingClientRect()) : { x: e.clientX, y: e.clientY },
+    color: catalog.color(workflow.portType(source.node, source.port, 'out')),
+  }
+  window.addEventListener('mousemove', onRewireMove)
+  window.addEventListener('mouseup', onRewireUp)
+  window.addEventListener('keydown', onRewireKey, true)
+  window.addEventListener('blur', cancelRewire)
+}
+function endRewireDrag() {
+  window.removeEventListener('mousemove', onRewireMove)
+  window.removeEventListener('mouseup', onRewireUp)
+  window.removeEventListener('keydown', onRewireKey, true)
+  window.removeEventListener('blur', cancelRewire)
+  rewiring.value = null
+}
+function onRewireMove(e: MouseEvent) { if (rewiring.value) rewiring.value.to = { x: e.clientX, y: e.clientY } }
+function onRewireKey(e: KeyboardEvent) {
+  if (e.key !== 'Escape') return
+  e.preventDefault()
+  e.stopImmediatePropagation()
+  cancelRewire()
+}
+function cancelRewire() {
+  const r = rewiring.value
+  if (!r) return
+  endRewireDrag()
+  restoreEdge(r.edge)
+}
+function rewireDrop(source: PortRef, e: MouseEvent): RewireDrop {
+  const at = { x: e.clientX, y: e.clientY }
+  const el = document.elementFromPoint(at.x, at.y)
+  const kind = dropTarget(el)
+  let h = kind === 'handle' ? el!.closest<HTMLElement>('.vue-flow__handle') : null
+  if (kind === 'empty' || kind === 'node') {
+    const handles = [...(canvas.value?.querySelectorAll<HTMLElement>('.vue-flow__handle.target') ?? [])]
+      .map((el) => ({ el, ...centreOf(el.getBoundingClientRect()) }))
+    h = nearestWithin(handles, at, connectionRadius.value || 20)?.el ?? null
+  }
+  if (!h) return kind === 'handle' ? { kind: 'outside' } : { kind }
+  const port = { node: h.dataset.nodeid ?? '', port: h.dataset.handleid ?? '' }
+  const handle = h.classList.contains('target') ? 'target' : 'source'
+  const valid = handle === 'target' && isValidConnection({ source: source.node, sourceHandle: source.port, target: port.node, targetHandle: port.port })
+  return { kind: 'handle', handle, at: port, valid }
+}
+async function onRewireUp(e: MouseEvent) {
+  const r = rewiring.value
+  if (!r) return
+  endRewireDrag()
+  const plan = planRewire(r.target, rewireDrop(r.source, e))
+  if (plan.action === 'restore') { restoreEdge(r.edge); if (plan.reason) flash(plan.reason); return }
+  if (plan.action === 'disconnect') { pendingEdge = null; workflow.disconnect(r.edge); return }
+  const s = workflow.instance(r.source.node), t = workflow.instance(plan.target.node)
+  let reason: string | null = s && t ? null : INVALID
+  if (s && t) {
+    try {
+      const c = await api.checkConnection({ source_type: s.type, source_port: r.source.port, target_type: t.type, target_port: plan.target.port,
+        source_interface: workflow.interfaceFor(s), target_interface: workflow.interfaceFor(t) })
+      if (!c.ok) reason = c.reason ?? INVALID
+    } catch (err: any) { reason = err.message }
+  }
+  if (reason) { restoreEdge(r.edge); flash(reason); return }
+  pendingEdge = null
+  workflow.rewire(r.edge, plan.target)
+}
+onUnmounted(cancelRewire)
 
 function onNodesChange(changes: NodeChange[]) {
   for (const ch of changes) if (ch.type === 'remove' && workflow.selected === ch.id) workflow.selected = null
@@ -446,7 +598,7 @@ const lastLog = computed(() => runtime.logs[runtime.logs.length - 1])
     </header>
     <main v-if="view === 'dashboard'" class="dash-area"><Dashboard @edit="editNode" /></main>
     <aside v-show="view === 'editor'" class="side left"><Palette ref="palette" @add="addAt" @composite="addComposite" /></aside>
-    <main v-show="view === 'editor'" ref="canvas" class="canvas" @dragover.prevent @drop.prevent="onDrop" @click="menu = null">
+    <main v-show="view === 'editor'" ref="canvas" class="canvas" @dragover.prevent @drop.prevent="onDrop" @click="menu = null" @mousedown.capture="onCanvasMouseDown">
       <nav v-if="workflow.path.length" class="crumbs">
         <a @click="workflow.exitTo(0)">{{ workflow.meta.name || 'Workflow' }}</a>
         <template v-for="(c, i) in workflow.path" :key="i">
@@ -467,6 +619,8 @@ const lastLog = computed(() => runtime.logs[runtime.logs.length - 1])
         :snap-grid="[10, 10]"
         :min-zoom="0.1"
         @connect="onConnect"
+        @connect-start="onConnectStart"
+        @connect-end="onConnectEnd"
         @nodes-change="onNodesChange"
         @edges-change="onEdgesChange"
         @node-click="({ node }) => (workflow.selected = node.id)"
@@ -487,6 +641,9 @@ const lastLog = computed(() => runtime.logs[runtime.logs.length - 1])
       <div v-if="menu" class="ctx" :style="{ left: `${menu.x}px`, top: `${menu.y}px` }" @click.stop>
         <button v-for="(i, k) in menu.items" :key="k" :disabled="i.disabled" @click="runItem(i)">{{ i.label }}</button>
       </div>
+      <ConnectMenu v-if="connectMenu" :x="connectMenu.x" :y="connectMenu.y" :nodes="connectMenu.nodes" :error="connectMenu.error"
+        @select="createFromMenu" @close="closeConnectMenu" />
+      <svg v-if="rewiring" class="rewire"><path :d="bezierPath(rewiring.from, rewiring.to)" :stroke="rewiring.color" /></svg>
       <div v-if="!workflow.nodes.length && !workflow.path.length" class="empty muted">Drag a node from the left, or double-click one, to start.</div>
     </main>
     <aside v-show="view === 'editor'" class="side right"><Inspector @focus="focusNode" /></aside>
@@ -520,6 +677,8 @@ const lastLog = computed(() => runtime.logs[runtime.logs.length - 1])
   border: 1px solid var(--border); border-radius: 6px; padding: 4px; box-shadow: 0 4px 14px #0008; }
 .ctx button { text-align: left; border: none; background: transparent; padding: 5px 10px; }
 .ctx button:hover { background: var(--panel-2); }
+.rewire { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 40; pointer-events: none; }
+.rewire path { fill: none; stroke-width: 2; stroke-dasharray: 5 4; }
 .empty { position: absolute; top: 45%; width: 100%; text-align: center; pointer-events: none; }
 .log { background: var(--panel); border-top: 1px solid var(--border); }
 .log-bar { display: flex; gap: 12px; padding: 4px 10px; cursor: pointer; user-select: none; }

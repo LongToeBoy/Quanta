@@ -11,6 +11,12 @@ Start the backend and build the UI as described in the [README](../README.md). O
 
 The backend checks the graph as you edit. The toolbar shows errors and warnings; the inspector lists issues when no node is selected. Fix errors before starting a run. If a node type is missing, check the extension inventory before editing the graph. Warnings, such as event cycles, may be intentional, but you should understand their impact.
 
+### Drag to empty space and rewire
+
+Drag from an output, or from an input with no connection, and release on empty canvas: a menu lists the nodes that have a compatible port (nodes hidden in the palette are left out). Type to search by name, category or extension, use the arrow keys and Enter, or click. When a node has several compatible ports, pick one from the rows under it. The new node is placed at the release point and connected. Escape or a click elsewhere closes the menu without adding anything.
+
+Dragging from a data input that already has a connection picks up that connection's end; its source stays. Release on another compatible input to move the connection there (a connection already on that input is replaced), on empty canvas to remove it, or press Escape to put it back. Releasing anywhere else, or on a port that does not fit, also puts it back. Event inputs accept several connections, so dragging from one always starts a new connection. There is no undo yet.
+
 ## Menu bar
 
 The menu bar above the toolbar holds the editor's commands. **File** creates, opens and saves workflows (**Save as** asks for a new file name) and opens **Extensions**. **Edit** cuts, copies, pastes, deletes and selects all. **View** switches between the editor and the dashboard, fits or zooms the canvas, shows the log and customizes the palette. **Help** opens this guide, the keyboard shortcuts and the backend version. The toolbar keeps its buttons, including **Run** and **Cancel**.

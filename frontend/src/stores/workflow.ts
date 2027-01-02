@@ -10,6 +10,8 @@ import type {
 import { CONTROL_IN, CONTROL_OUT, GROUP_INPUT, GROUP_OUTPUT, SUBGRAPH, useCatalog } from './catalog'
 import { copySelection, pasteClip } from '../editor/clipboard'
 import type { Clip } from '../editor/clipboard'
+import { connectionFor, rewired, withConnection, withoutEdge } from '../editor/connect'
+import type { PortRef, Side } from '../editor/connect'
 
 export type FlowNode = Node<{ inst?: NodeInstance; group?: GroupDoc }>
 export type FlowEdge = Edge<{ conn: ConnectionDoc }>
@@ -35,12 +37,12 @@ function specToDef(p: PortSpec): PortDef {
   }
 }
 
-function emptyPorts(): Ports { return { inputs: [], outputs: [], event_inputs: [], event_outputs: [] } }
-
 /** Files older than the auto-run switch leave it unset, which means on; the editor always holds and saves a boolean. */
 function withAutoRun(n: NodeInstance): NodeInstance {
   return typeof n.auto_run === 'boolean' ? n : { ...n, auto_run: true }
 }
+
+function emptyPorts(): Ports { return { inputs: [], outputs: [], event_inputs: [], event_outputs: [] } }
 
 /** Interface ports of `iface` split by category, with directions swapped when `flip` (group nodes). */
 function portsFromInterface(iface: PortSpec[], flip = false): Ports {
@@ -202,8 +204,10 @@ export const useWorkflow = defineStore('workflow', () => {
 
   function storeDoc(doc: WorkflowDoc) {
     const { nodes: ns, connections, ...rest } = doc
-    meta.value = { ...blankMeta(), ...rest }
-    root.value = { nodes: ns ?? [], connections: connections ?? [] }
+    const subgraphs = rest.subgraphs && Object.fromEntries(Object.entries(rest.subgraphs)
+      .map(([k, d]) => [k, { ...d, nodes: (d.nodes ?? []).map(withAutoRun) }]))
+    meta.value = { ...blankMeta(), ...rest, ...(subgraphs ? { subgraphs } : {}) }
+    root.value = { nodes: (ns ?? []).map(withAutoRun), connections: connections ?? [] }
   }
 
   /** Put the graph at the end of `path` on the canvas. */
@@ -288,8 +292,7 @@ export const useWorkflow = defineStore('workflow', () => {
     return `${base}${i}`
   }
 
-  function addNode(type: string, position: { x: number; y: number }): string {
-    const def = catalog.byId.get(type)
+  function newInstance(type: string, position: { x: number; y: number }): NodeInstance {
     const base = type.split('.').pop() || 'node'
     return { id: uniqueId(base), type, version: catalog.byId.get(type)?.version, position, parameters: {}, auto_run: false }
   }
@@ -313,6 +316,38 @@ export const useWorkflow = defineStore('workflow', () => {
     edges.value = [...edges.value, e]
   }
 
+  // Compound edits below are one synchronous assignment each, so a future undo stack can record each as one step.
+  const connId = () => `c_${Date.now().toString(36)}`
+  const targetKind = (c: ConnectionDoc) => portKind(c.target.node, c.target.port, 'in')
+
+  /** Adds a connection; it replaces the one a data input already has (event inputs fan in). */
+  function connect(source: PortRef, target: PortRef) {
+    const c: ConnectionDoc = { id: connId(), source, target }
+    edges.value = withConnection(edges.value, toFlowEdge(c), targetKind(c))
+  }
+
+  /** Creates a node of `type` at `position` and connects its `port` to the dragged port `fixed` (an output when `side` is 'out'). */
+  function createConnectedNode(type: string, position: { x: number; y: number }, fixed: PortRef, side: Side, port: string): string {
+    const inst = newInstance(type, position)
+    nodes.value = [...nodes.value, toFlowNode(inst)]
+    const c: ConnectionDoc = { id: connId(), ...connectionFor(side, fixed, { node: inst.id, port }) }
+    edges.value = withConnection(edges.value, toFlowEdge(c), targetKind(c))
+    selected.value = inst.id
+    return inst.id
+  }
+
+  /** Moves the target end of connection `id` to `target`, keeping its source. */
+  function rewire(id: string, target: PortRef) {
+    const old = edges.value.find((e) => e.id === id)
+    if (!old) return
+    const c: ConnectionDoc = { id: connId(), source: { node: old.source, port: old.sourceHandle ?? '' }, target }
+    edges.value = rewired(edges.value, id, toFlowEdge(c), targetKind(c))
+  }
+
+  function disconnect(id: string) {
+    edges.value = withoutEdge(edges.value, id)
+  }
+
   function instance(id: string | null): NodeInstance | undefined {
     return id ? nodes.value.find((n) => n.id === id)?.data?.inst : undefined
   }
@@ -328,6 +363,11 @@ export const useWorkflow = defineStore('workflow', () => {
     if (!inst) return
     const { [name]: _drop, ...rest } = inst.parameters
     inst.parameters = rest
+  }
+
+  function setAutoRun(id: string, enabled: boolean) {
+    const inst = instance(id)
+    if (inst) inst.auto_run = enabled
   }
 
   function setTiming(id: string, key: string, value: unknown) {
@@ -357,7 +397,7 @@ export const useWorkflow = defineStore('workflow', () => {
   }
   /** Adds the clip, selected, to the open graph with its top-left corner at `at`; returns the new node ids. */
   function paste(clip: Clip, at: { x: number; y: number }): string[] {
-    const p = pasteClip(clip, {
+    const p = pasteClip({ ...clip, nodes: clip.nodes.map(withAutoRun) }, {
       nodeIds: flowNodes.value.map((n) => n.id), connectionIds: edges.value.map((e) => e.id),
       groupIds: groupNodes.value.map((n) => n.data!.group!.id), subgraphs: toDoc().subgraphs ?? {},
     }, at)
@@ -365,11 +405,6 @@ export const useWorkflow = defineStore('workflow', () => {
     const sel = <T>(x: T) => ({ ...x, selected: true })
     nodes.value = [...p.groups.map(toGroupNode), ...nodes.value, ...p.nodes.map((n) => sel(toFlowNode(n)))]
     edges.value = [...edges.value, ...p.connections.map((c) => sel(toFlowEdge(c)))]
-  function setAutoRun(id: string, enabled: boolean) {
-    const inst = instance(id)
-    if (inst) inst.auto_run = enabled
-  }
-
     return p.nodes.map((n) => n.id)
   }
   function removeItems(nodeIds: string[], edgeIds: string[], groupFlowIds: string[] = []) {
@@ -489,7 +524,7 @@ export const useWorkflow = defineStore('workflow', () => {
   return {
     fileName, meta, root, path, nodes, edges, selected, report, validating, dirty, issuesByNode,
     container, containerDef, prefix, flowNodes, groupNodes,
-    load, applyDoc, newWorkflow, toDoc, addNode, removeNode, addConnection, instance, setParam, resetParam, setTiming,
+    load, applyDoc, newWorkflow, toDoc, addNode, removeNode, addConnection, connect, createConnectedNode, rewire, disconnect, instance, setParam, resetParam, setTiming, setAutoRun,
     connectedPorts, validateNow, validateSoon, save, open, enter, exitTo, defNodes, updateDef,
     portsOf, portKind, portType, interfaceFor, isStructural, flatId,
     group, addGroup, updateGroup, removeGroup, moveMembers, copy, paste, removeItems,

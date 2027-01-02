@@ -1,4 +1,4 @@
-import type { CompositeInfo, InterfaceChange, NodeDef, PortSpec, Report, TypeInfo, WorkflowDoc } from './types'
+import type { CompatibleNode, CompositeInfo, InterfaceChange, NodeDef, PortSpec, Report, TypeInfo, WorkflowDoc } from './types'
 
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
   const r = await fetch(path, {
@@ -42,6 +42,8 @@ export const api = {
     req<{ ok: boolean; reason: string | null }>('POST', '/api/check-connection', b),
   editInterface: (wf: WorkflowDoc, node: string, iface: PortSpec[], onConflict = 'reject', container: string | null = null) =>
     req<InterfaceChange>('POST', '/api/interface', { workflow: wf, node, interface: iface, on_conflict: onConflict, container }),
+  compatibleNodes: (b: { type: string; port: string; side: 'out' | 'in'; interface?: PortSpec[] | null }) =>
+    req<{ nodes: CompatibleNode[] }>('POST', '/api/compatible-nodes', b),
   template: (type: string, iface: PortSpec[] | null) =>
     req<{ parameters: Record<string, unknown> | null }>('POST', `/api/nodes/${encodeURIComponent(type)}/template`, { interface: iface }),
   trustCheck: (wf: WorkflowDoc) => req<{ untrusted: { id: string; type: string; title?: string; parameters: Record<string, unknown> }[] }>('POST', '/api/trust/check', wf),

@@ -65,3 +65,6 @@ export interface NodeStats {
   inputs: Record<string, any>; outputs: Record<string, any>
 }
 export type PortKind = 'data' | 'event'
+/** A port of a `/api/compatible-nodes` candidate that the dragged port can connect to. */
+export interface CompatiblePort { port: string; kind: PortKind; type: string | null }
+export interface CompatibleNode { type: string; display_name: string; category: string; owner: string; ports: CompatiblePort[] }

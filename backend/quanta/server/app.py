@@ -26,7 +26,7 @@ from quanta.graph.io import WorkflowFormatError, load_workflow, save_workflow, w
 from quanta.graph.interface import apply_interface
 from quanta.graph.subgraph import (SubgraphError, apply_subgraph_interface, convert_to_subgraph, expand_subgraph,
                                    flatten)
-from quanta.graph.validate import check_connection
+from quanta.graph.validate import check_connection, compatible_nodes
 from quanta.sdk.interface import InterfaceError, parse_interface
 
 log = logging.getLogger("quanta.server")
@@ -39,6 +39,13 @@ MAX_RUNS_KEPT = 20
 
 def _dumps(obj: Any) -> str:
     return json.dumps(obj, default=repr)
+
+
+class CompatibleRequest(BaseModel):
+    type: str  # node type of the port being dragged
+    port: str
+    side: Literal["out", "in"]  # 'out': the dragged port is an output (candidates get inputs); 'in': the reverse
+    interface: list | None = None
 
 
 class ConnectionCheck(BaseModel):
@@ -384,6 +391,10 @@ def create_app(quanta: Quanta, workflows_dir: Path, static_dir: Path | None = No
 
     @app.post("/api/nodes/{type_id}/template")
     def node_template(type_id: str, body: TemplateRequest):
+    @app.post("/api/compatible-nodes")
+    def compatible(body: CompatibleRequest):
+        return {"nodes": compatible_nodes(body.type, body.port, body.side, quanta.nodes, quanta.types, body.interface)}
+
         cls = quanta.nodes.get(type_id)
         if cls is None:
             raise HTTPException(404, f"unknown node type '{type_id}'")

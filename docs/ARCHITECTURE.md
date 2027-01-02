@@ -102,7 +102,7 @@ The points below are the parts that are not about timing.
 * **Side effects.** Nodes declare `side_effects = True`. A run with
   `allow_side_effects=False` refuses to start when an active node has side effects.
 * **Events.** The engine emits plain dicts (`run_started`, `node_state`, `node_stats`,
-  `node_progress`, `node_log`, `node_display`, `node_publish`, `run_finished`) to listeners. The
+  `node_progress`, `node_log`, `node_display`, `node_publish`, `node_auto`, `run_finished`) to listeners. The
   WebSocket layer is one more listener.
 
 ## 5. Extensions
@@ -289,7 +289,8 @@ endpoint and `quanta run` refuse untrusted code unless the user approves it.
 
 * REST: `GET /api/nodes`, `GET /api/types`, `GET /api/extensions`,
   `POST /api/validate`, `POST /api/check-connection`, CRUD on `/api/workflows`,
-  `POST /api/runs`, `POST /api/runs/{id}/cancel`.
+  `POST /api/compatible-nodes` (body `{type, port, side: out|in, interface?}`; node types with ports the given port can connect to, judged by the same rule as check-connection; `core.*` nodes excluded), CRUD on `/api/workflows`,
+  `POST /api/runs`, `POST /api/runs/{id}/cancel`, `POST /api/runs/{id}/auto_run` (body `{node, enabled}`).
 * Dynamic interfaces: `POST /api/interface` (with `on_conflict` `reject|disconnect` and
   optional `container`), `GET /api/nodes/{type}/template`.
 * Trust: `POST /api/trust/check`, `POST /api/trust`. `POST /api/runs` answers 403 with

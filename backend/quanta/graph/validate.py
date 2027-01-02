@@ -92,6 +92,43 @@ def check_connection(source_type: str, source_port: str, target_type: str, targe
     return check_ports(src, source_port, dst, target_port, types)
 
 
+def compatible_nodes(fixed_type: str, fixed_port: str, fixed_side: str, nodes: NodeRegistry, types: TypeRegistry,
+                     fixed_interface: list | None = None) -> list[dict]:
+    """Node types that can be connected to one port, for context-sensitive node creation.
+
+    fixed_side 'out': the fixed port is an output; candidates are listed with their compatible inputs.
+    fixed_side 'in': the fixed port is an input; candidates are listed with their compatible outputs.
+    Every pair is judged by check_ports, the same rule check_connection applies; nothing is decided here.
+    Structural nodes (subgraph instances, group input/output) are never offered. Candidate ports come from the
+    class defaults (a dynamic-interface node is offered with its default ports)."""
+    fixed, _ = nodes.resolve(SimpleNamespace(type=fixed_type, interface=fixed_interface))
+    if fixed is None:
+        return []
+    out: list[dict] = []
+    for entry in nodes.all():
+        cls = entry.cls
+        if cls.identifier.startswith("core."):
+            continue
+        if fixed_side == "out":
+            names = [(n, "in") for n in (*cls.inputs, *cls.event_inputs, *CONTROL_INPUTS)]
+        else:
+            names = [(n, "out") for n in (*cls.outputs, *cls.event_outputs, *CONTROL_OUTPUTS)]
+        ports = []
+        for name, side in names:
+            if fixed_side == "out":
+                err = check_ports(fixed, fixed_port, cls, name, types)
+            else:
+                err = check_ports(cls, name, fixed, fixed_port, types)
+            if err is None:
+                kind = port_kind(cls, name, side)
+                spec = (cls.inputs if side == "in" else cls.outputs).get(name) if kind == "data" else None
+                ports.append({"port": name, "kind": kind, "type": spec.type if spec is not None else None})
+        if ports:
+            out.append({"type": cls.identifier, "display_name": cls.display_name or cls.identifier.rsplit(".", 1)[-1],
+                        "category": cls.category, "owner": entry.owner, "ports": ports})
+    return out
+
+
 def find_cycle(node_ids: list[str], edges: list[tuple[str, str]]) -> list[str] | None:
     adj: dict[str, list[str]] = {n: [] for n in node_ids}
     for a, b in edges:
