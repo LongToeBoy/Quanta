@@ -17,6 +17,30 @@ dependencies = [
 [project.optional-dependencies]
 server = ["fastapi>=0.110", "uvicorn[standard]>=0.27"]
 dev = ["pytest>=8", "httpx>=0.27"]
+# Python packages the bundled extensions import. Each extension still declares its own python_dependencies in
+# quanta.toml (tests/test_dependency_extras.py keeps the two in step). Listing them here makes `uv sync --extra
+# extensions` install them and keeps them in uv.lock, so a routine sync never uninstalls them.
+extensions = [
+    "numpy>=1.24",
+    "pyarrow>=14",
+    "tzdata; sys_platform == 'win32'",  # pyarrow needs a tz database on Windows
+    "huggingface_hub>=0.24",
+    "pyserial>=3.5",
+    "pyusb>=1.2",
+    "hidapi>=0.14",
+    "sounddevice>=0.4.6",
+    "soundfile>=0.12",
+    "opencv-python-headless>=4.8",
+    "websockets>=13",
+    "h11>=0.14",
+    "paho-mqtt>=2.0",
+    "msgpack>=1.0,<2",
+    "httpx>=0.27,<1",
+]
+# PyTorch for quanta.torch. Resolved from the CPU wheel index (see [tool.uv.sources]) so that it runs on any
+# machine; no GPU backend is required to install or test. For CUDA, ROCm or another accelerator install the
+# matching build afterwards with `uv pip install` and sync with `--inexact` (docs/agent/testing.md).
+torch = ["torch>=2.2"]
 
 [project.scripts]
 quanta = "quanta.cli:main"
@@ -33,3 +57,19 @@ where = ["backend"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }]
+
+# A plain `uv sync` installs the extension packages too (they are part of the default groups), so routine syncs
+# never uninstall them. PyTorch stays opt-in: `uv sync --extra torch`.
+[dependency-groups]
+extensions = ["quanta[extensions]"]
+
+[tool.uv]
+default-groups = ["extensions"]

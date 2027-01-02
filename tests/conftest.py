@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import textwrap
 from pathlib import Path
 
@@ -10,6 +11,22 @@ from quanta.graph.model import Workflow
 
 ROOT = Path(__file__).resolve().parent.parent
 DEMO_EXTENSIONS = ROOT / "extensions"
+
+
+# Test modules that need an optional package. Without it the module is not collected (and the header says so) instead
+# of erroring at import; install the packages with `uv sync --extra torch` / the default extension group.
+_NEEDS = {"torch": "test_torch_*.py", "pyarrow": "test_parquet_extension.py test_market_*.py"}
+collect_ignore_glob = []
+_MISSING = []
+for _pkg, _globs in _NEEDS.items():
+    if importlib.util.find_spec(_pkg) is None:
+        _MISSING.append(_pkg)
+        collect_ignore_glob.extend(_globs.split())
+
+
+def pytest_report_header(config):
+    if _MISSING:
+        return f"optional packages missing, their test modules are skipped: {', '.join(_MISSING)}"
 
 
 @pytest.fixture

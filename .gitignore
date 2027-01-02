@@ -86,3 +86,16 @@ Thumbs.db
 
 # Local backlog of future ideas (not implemented until asked)
 /IDEAS.md
+
+# Large or generated artifacts (model weights, arrays, databases, tool caches)
+frontend/.vite/
+.cache/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.npy
+*.npz
+*.sqlite
+*.sqlite3
+*.db
