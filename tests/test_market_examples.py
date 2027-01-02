@@ -49,6 +49,7 @@ def test_example_features(app):
 
 
 def test_example_training_data(app):
+    pytest.importorskip("torch", reason="this example ends in quanta.torch nodes (uv sync --extra torch)")
     r = run(app, "example-market-training-data")
     tr, va, te = (r.output("split", k) for k in ("train", "val", "test"))
     assert tr.n > va.n > 0 and te.n > 0 and tr.names == ("log_return", "volatility", "relative_volume") and tr.horizons == (5, 30)
