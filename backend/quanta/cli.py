@@ -213,8 +213,30 @@ def cmd_serve(args) -> int:
     _print_ext_problems(app)
     static = Path(args.static) if args.static else Path.cwd() / "frontend" / "dist"
     print(f"QUANTA {__version__} on http://{args.host}:{args.port}", file=sys.stderr)
-    uvicorn.run(create_app(app, Path(args.workflows), static), host=args.host, port=args.port, log_level="warning")
+    web = create_app(app, Path(args.workflows), static)
+    server = uvicorn.Server(uvicorn.Config(web, host=args.host, port=args.port, log_level="warning"))
+    restart = {"requested": False}
+
+    def request_restart() -> None:
+        restart["requested"] = True
+        server.should_exit = True
+
+    web.state.restart = request_restart
+    server.run()
+    if restart["requested"]:
+        return _relaunch()
     return 0
+
+
+def _relaunch() -> int:
+    """Start this same command again once the port is free (the UI's File > Restart)."""
+    import os
+    import subprocess
+    argv = [sys.executable, "-m", "quanta", *sys.argv[1:]]
+    print("QUANTA restarting...", file=sys.stderr)
+    if os.name == "nt":  # exec() does not replace the process on Windows; wait for the child in the same console
+        return subprocess.call(argv)
+    os.execv(argv[0], argv)
 
 
 def main(argv: list[str] | None = None) -> int:

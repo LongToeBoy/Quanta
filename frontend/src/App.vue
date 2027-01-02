@@ -24,7 +24,7 @@ import type { Menu } from './editor/menu'
 import { INVALID, bezierPath, dropTarget, nearestWithin, opensMenu, placeNode, planRewire, rewireEdge } from './editor/connect'
 import type { Point, PortRef, RewireDrop, Side } from './editor/connect'
 import { useDashboard } from './stores/dashboard'
-import { api } from './api'
+import { api, restartServer, waitForRestart } from './api'
 import { useCatalog } from './stores/catalog'
 import { GROUP_PREFIX, useWorkflow } from './stores/workflow'
 import { SUBGRAPH } from './stores/catalog'
@@ -65,6 +65,22 @@ function flash(msg: string) {
   toast.value = msg
   clearTimeout(toastTimer)
   toastTimer = setTimeout(() => (toast.value = null), 4000)
+}
+
+async function restartApp() {
+  const msg = workflow.dirty
+    ? 'Restart QUANTA? You have unsaved changes, and any running workflow will stop.'
+    : 'Restart QUANTA? Any running workflow will stop.'
+  if (!window.confirm(msg)) return
+  try {
+    await restartServer()
+  } catch (e) {
+    flash(e instanceof Error ? e.message : String(e))
+    return
+  }
+  flash('Restarting QUANTA...')
+  if (await waitForRestart()) location.reload()
+  else flash('The server did not come back within a minute. Check the terminal.')
 }
 
 onMounted(async () => {
@@ -550,6 +566,8 @@ const menus = computed<Menu[]>(() => {
       { label: 'Save as...', run: () => toolbar.value?.saveAs() },
       { separator: true },
       { label: 'Extensions...', run: () => { showExtensions.value = true } },
+      { separator: true },
+      { label: 'Restart QUANTA', run: restartApp },
     ] },
     { label: 'Edit', items: [
       { label: 'Cut', shortcut: `${mod}X`, disabled: !editor || !hasSelection.value, run: () => menuCopy(true) },

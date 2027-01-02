@@ -74,6 +74,23 @@ export const api = {
     req<{ ok: boolean }>('POST', `/api/runs/${id}/auto_run`, { node, enabled }),
 }
 
+export const restartServer = () => req<{ ok: boolean }>('POST', '/api/restart')
+
+/** Wait until the server has gone down and come back up, so the page can reload onto the new code. */
+export async function waitForRestart(timeoutMs = 60000): Promise<boolean> {
+  const end = Date.now() + timeoutMs
+  let wentDown = false
+  await new Promise((r) => setTimeout(r, 500))
+  while (Date.now() < end) {
+    try {
+      const r = await fetch('/api/health', { cache: 'no-store' })
+      if (r.ok && wentDown) return true
+    } catch { wentDown = true }
+    await new Promise((r) => setTimeout(r, 400))
+  }
+  return false
+}
+
 export function connectEvents(onEvent: (e: any) => void, onStatus: (connected: boolean) => void): () => void {
   let ws: WebSocket | null = null
   let stopped = false

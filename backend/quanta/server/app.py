@@ -226,6 +226,15 @@ def create_app(quanta: Quanta, workflows_dir: Path, static_dir: Path | None = No
     def health():
         return {"ok": True, "version": __version__}
 
+    @app.post("/api/restart")
+    def restart():
+        """Ask the hosting process (``quanta serve``) to shut down and start again, so updated code is picked up."""
+        hook = getattr(app.state, "restart", None)
+        if hook is None:
+            raise HTTPException(409, "this server was not started with 'quanta serve', so it cannot restart itself")
+        hook()
+        return {"ok": True}
+
     @app.get("/api/nodes")
     def nodes():
         return quanta.nodes.describe_all()
