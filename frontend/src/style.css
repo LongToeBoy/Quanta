@@ -67,3 +67,7 @@ details[open] > summary { color: var(--text); }
 .vue-flow__edge.invalid .vue-flow__edge-path { stroke: var(--error) !important; }
 .vue-flow__edge.selected .vue-flow__edge-path { stroke-width: 3; }
 .vue-flow__connection-path { stroke: var(--muted); }
+
+/* Number fields are typed into; no spinner arrows. */
+input[type=number] { appearance: textfield; -moz-appearance: textfield; }
+input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
