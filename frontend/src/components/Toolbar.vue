@@ -4,6 +4,8 @@ import { api } from '../api'
 import { useWorkflow } from '../stores/workflow'
 import { useRuntime } from '../stores/runtime'
 import TrustDialog from './TrustDialog.vue'
+import AutoOffDialog from './AutoOffDialog.vue'
+import { hasAutoNode } from '../editor/autorun'
 
 const props = defineProps<{ view: 'editor' | 'dashboard' }>()
 const emit = defineEmits<{ loaded: [] ; issues: []; extensions: []; view: [v: 'editor' | 'dashboard'] }>()
@@ -69,8 +71,19 @@ async function run() {
   if (mode.value) options.mode = mode.value
   if (until.value) options.until = until.value
   if (maxActivations.value) options.max_activations = maxActivations.value
-  const err = await runtime.run(workflow.toDoc(), options)
+  const doc = workflow.toDoc()
+  if (!hasAutoNode(doc)) { idleFor.value = options; return }
+  await start(doc, options)
+}
+async function start(doc: ReturnType<typeof workflow.toDoc>, options: Record<string, unknown>) {
+  const err = await runtime.run(doc, options)
   if (Array.isArray(err?.untrusted) && err.untrusted.length) trustFor.value = options
+}
+const idleFor = ref<Record<string, unknown> | null>(null)
+async function runAnyway() {
+  const options = idleFor.value
+  idleFor.value = null
+  if (options) await start(workflow.toDoc(), options)
 }
 const trustFor = ref<Record<string, unknown> | null>(null)
 async function trusted() {
@@ -135,6 +148,7 @@ function statusText() {
     </button>
     <span class="dot" :class="{ on: runtime.connected }" :title="runtime.connected ? 'Connected to the engine' : 'Disconnected from the engine'" />
     <span v-if="message" class="msg" @click="message = null">{{ message }}</span>
+    <AutoOffDialog v-if="idleFor" @close="idleFor = null" @run-anyway="runAnyway" />
     <TrustDialog v-if="trustFor" @trusted="trusted" @close="trustFor = null" />
   </div>
 </template>

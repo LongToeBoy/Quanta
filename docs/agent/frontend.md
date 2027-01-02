@@ -34,7 +34,7 @@ The frontend holds no computational data; it renders definitions from `/api/node
 
 - Vue Flow classes: `nodrag` on interactive elements inside a node, `nowheel` to keep wheel events from zooming the canvas.
 - Document edits go through `stores/workflow.ts` so the dirty flag and revalidation fire. Run-time-only UI state goes in `stores/runtime.ts`.
-- Saved workflows always carry explicit `auto_run` booleans written by the editor; files without it load as on. Palette-created nodes start with `auto_run = false`.
+- Saved workflows always carry explicit `auto_run` booleans written by the editor; the editor loads a node without it as off, and palette-created nodes start off. Pressing Run on a canvas with no node on shows `AutoOffDialog` (`editor/autorun.ts: hasAutoNode`); the engine and headless `quanta run` still treat a missing field as on.
 - Structural nodes (subgraph instance, Group Input/Output) and missing-type nodes have no auto-run switch (backend flattens subgraphs).
 - A change to a backend JSON shape needs `types.ts` + store updates in the same task.
 - There is no undo in the editor. Compound edits are single synchronous store actions (`connect`, `createConnectedNode`, `rewire`, `disconnect` in `stores/workflow.ts`) so an undo stack could later record each as one step.

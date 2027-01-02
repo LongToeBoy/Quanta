@@ -37,9 +37,9 @@ function specToDef(p: PortSpec): PortDef {
   }
 }
 
-/** Files older than the auto-run switch leave it unset, which means on; the editor always holds and saves a boolean. */
+/** Every node is off by default: a node without the switch set is loaded as off; the editor always holds and saves a boolean. */
 function withAutoRun(n: NodeInstance): NodeInstance {
-  return typeof n.auto_run === 'boolean' ? n : { ...n, auto_run: true }
+  return typeof n.auto_run === 'boolean' ? n : { ...n, auto_run: false }
 }
 
 function emptyPorts(): Ports { return { inputs: [], outputs: [], event_inputs: [], event_outputs: [] } }

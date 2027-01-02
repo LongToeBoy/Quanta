@@ -105,7 +105,7 @@ const prog = computed(() => runtime.progress[key.value])
 const title = computed(() => inst.value.title || subDef.value?.name || def.value?.display_name || inst.value.type)
 const missing = computed(() => isSub.value ? !subDef.value : !def.value)
 const timingSet = computed(() => Object.keys(inst.value.timing ?? {}).length > 0)
-const autoOn = computed(() => runtime.active() && key.value in runtime.autoRun ? runtime.autoRun[key.value] : inst.value.auto_run !== false)
+const autoOn = computed(() => runtime.active() && key.value in runtime.autoRun ? runtime.autoRun[key.value] : inst.value.auto_run === true)
 const autoTitle = computed(() => `Automatic execution: ${autoOn.value ? 'on' : 'off'} (does not disable the node; @exec and @publish still work)`)
 
 function toggleAuto() {
