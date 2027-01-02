@@ -1,0 +1,6 @@
+[extension]
+id = "quanta.random"
+name = "Random Number Generator"
+version = "1.0.0"
+description = "Uniform random number generator."
+quanta = ">=0.1,<0.2"

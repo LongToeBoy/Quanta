@@ -54,6 +54,7 @@ node_modules/
 !/extensions/quanta-torch/
 !/extensions/quanta-visualization/
 !/extensions/quanta-controls/
+!/extensions/quanta-random/
 /workflows/*
 !/workflows/demo-arithmetic.json
 !/workflows/demo-barrier-sync.json
