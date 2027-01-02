@@ -194,7 +194,7 @@
         "y": 0.0
       },
       "parameters": {
-        "capacity": 200
+        "capacity": 1000
       },
       "disabled": false,
       "auto_run": false,
@@ -263,8 +263,8 @@
       "version": "1.0.0",
       "title": null,
       "position": {
-        "x": 1760.0,
-        "y": 320.0
+        "x": 1730.0,
+        "y": 260.0
       },
       "parameters": {
         "minimum": -100,

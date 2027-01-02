@@ -1,10 +1,44 @@
 """Extensible type registry."""
 from __future__ import annotations
 
+import reprlib
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
 ANY = "core.any"
+
+
+def _array_summary(x: Any) -> str | None:
+    """A one-line summary of a large array-like (shape and dtype), or None for anything else."""
+    shape, dtype = getattr(x, "shape", None), getattr(x, "dtype", None)
+    if shape is None or dtype is None or callable(shape) or not isinstance(shape, tuple):
+        return None
+    n = 1
+    for d in shape:
+        n *= int(d)
+    return f"<{type(x).__name__} {shape} {dtype}>" if n > 16 else None
+
+
+class _BoundedRepr(reprlib.Repr):
+    """repr() that never walks a whole container: a list of 1000 arrays is summarized from its first few
+    items, and an array-like inside a container is shown as its shape and dtype, not its elements."""
+
+    def __init__(self, limit: int) -> None:
+        super().__init__()
+        self.maxlevel, self.maxlist, self.maxtuple, self.maxdict, self.maxset = 3, 12, 12, 12, 12
+        self.maxstring = self.maxother = limit
+
+    def repr_instance(self, x: Any, level: int) -> str:
+        return _array_summary(x) or super().repr_instance(x, level)
+
+
+def bounded_repr(value: Any, limit: int = 200) -> str:
+    """``repr(value)`` cut to about ``limit`` characters, built without formatting what it will discard."""
+    if isinstance(value, (list, tuple, dict, set, frozenset)):
+        text = _BoundedRepr(limit).repr(value)
+    else:
+        text = _array_summary(value) or repr(value)
+    return text if len(text) <= limit else text[:limit] + "..."
 
 
 class TypeRegistryError(Exception):
@@ -150,10 +184,7 @@ class TypeRegistry:
                 return td.preview(value)
             except Exception as exc:
                 return {"kind": "error", "text": repr(exc)}
-        text = repr(value)
-        if len(text) > limit:
-            text = text[:limit] + "..."
-        return {"kind": "text", "text": text}
+        return {"kind": "text", "text": bounded_repr(value, limit)}
 
     def describe_all(self) -> dict:
         return {

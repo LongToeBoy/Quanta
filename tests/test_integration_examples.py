@@ -75,7 +75,8 @@ def test_example_validates_with_shipped_extensions(app, name):
     w = load(name)
     report = app.validate(w)
     assert report.ok, report.to_dict()
-    owners = {app.nodes.owner(n.type) for n in w.nodes}
+    nodes = list(w.nodes) + [n for d in w.subgraphs.values() for n in d.nodes]
+    owners = {app.nodes.owner(n.type) for n in nodes} - {"core"}  # subgraph and group nodes are built in
     assert set(w.requirements.extensions) == owners
     assert all(app.extensions.records[o].status == "loaded" for o in owners)
     raw = json.loads((WORKFLOWS / f"{name}.json").read_text(encoding="utf-8"))
@@ -104,7 +105,7 @@ def test_a_hardware_telemetry_simulated_serial_to_http(app, server):
 
 def test_b_signal_processing_finds_the_tone(app):
     w = load("example-b-signal-processing")
-    w.node("mic").parameters["max_blocks"] = 3
+    w.node("mic").parameters.update(max_blocks=3, device="sim://sine?frequency=1000&amplitude=0.5")  # the example uses the default microphone
     res = app.run_sync(w, retain_all=True)
     assert res.status == "completed", res.reason
     mag = res.output("mag", "result")

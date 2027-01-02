@@ -70,3 +70,21 @@ def test_inspect_is_library_agnostic(types):
     info = types.inspect("core.any", FakeArray())
     assert info["shape"] == (3, 4) and info["dtype"] == "float32"
     assert types.preview("core.string", "x" * 1000)["text"].endswith("...")
+
+
+def test_preview_of_large_containers_is_bounded_and_fast():
+    """A Rolling Buffer publishes a list of arrays each block: previewing it must not format every element."""
+    import time
+
+    import numpy as np
+
+    from quanta.types.registry import bounded_repr
+    big = [np.random.rand(513) for _ in range(1000)]
+    t0 = time.perf_counter()
+    text = bounded_repr(big)
+    assert time.perf_counter() - t0 < 0.05
+    assert len(text) <= 203 and "ndarray" in text
+    assert bounded_repr([1, 2, 3]) == "[1, 2, 3]" and bounded_repr("abc") == "'abc'"
+    assert bounded_repr(np.arange(4)) == repr(np.arange(4))
+    assert "(1000, 513)" in bounded_repr(np.zeros((1000, 513)))
+    assert bounded_repr(list(range(500))).startswith("[0, 1, 2") and len(bounded_repr(list(range(500)))) <= 203
