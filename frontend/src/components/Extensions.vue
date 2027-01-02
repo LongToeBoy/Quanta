@@ -21,6 +21,51 @@ const plan = ref<any>(null)
 const job = ref<any>(null)
 const jobLog = ref<string[]>([])
 
+// Install missing Python dependencies of one installed extension
+const fix = ref<{ id: string; name: string; packages: string[] } | null>(null)
+const fixJob = ref<any>(null)
+const fixLog = ref<string[]>([])
+const fixError = ref<{ message: string; kind: string | null; raw: string } | null>(null)
+const fixRunning = computed(() => !!fixJob.value && fixJob.value.status === 'running')
+
+function askFix(e: any) {
+  fix.value = { id: e.id, name: e.manifest?.name ?? e.id, packages: [...e.installable_python] }
+  fixJob.value = null
+  fixLog.value = []
+  fixError.value = null
+}
+async function runFix() {
+  if (!fix.value) return
+  busy.value = true
+  fixError.value = null
+  fixLog.value = []
+  try {
+    fixJob.value = await api.installExtensionDeps(fix.value.id)
+    fixLog.value = [...fixJob.value.log]
+    if (fixJob.value.status !== 'running') await fixFinished()
+  } catch (e: any) {
+    const d = e.data?.detail
+    fixError.value = { message: e.message, kind: d?.detail?.error_kind ?? null, raw: d?.detail?.output ?? '' }
+    busy.value = false
+  }
+}
+async function fixFinished() {
+  if (!fixJob.value) return
+  fixJob.value = await api.job(fixJob.value.job_id)
+  fixLog.value = [...fixJob.value.log]
+  if (fixJob.value.status === 'failed') {
+    fixError.value = { message: fixJob.value.error, kind: fixJob.value.error_kind, raw: fixLog.value.join('\n') }
+  }
+  busy.value = false
+  await Promise.all([refresh(), refreshCatalog()])
+}
+function closeFix() { if (!fixRunning.value) fix.value = null }
+function fixOutcome(): string {
+  const r = fixJob.value?.result
+  if (r?.restart_required) return 'Restart needed'
+  return r?.extension?.status === 'loaded' ? 'Installed and loaded' : 'Installed'
+}
+
 const pkgs = ref<any>(null)
 const selected = ref<Set<string>>(new Set())
 
@@ -96,6 +141,12 @@ async function finished() {
   await Promise.all([refresh(), refreshCatalog()])
 }
 const off = runtime.onExtensionEvent((e) => {
+  if (fixJob.value && e.job_id === fixJob.value.job_id) {
+    if (e.message) fixLog.value.push(e.message)
+    fixJob.value = { ...fixJob.value, stage: e.stage, status: e.status }
+    if (e.status !== 'running') fixFinished()
+    return
+  }
   if (!job.value || e.job_id !== job.value.job_id) return
   if (e.message) jobLog.value.push(e.message)
   job.value = { ...job.value, stage: e.stage, status: e.status }
@@ -191,6 +242,8 @@ onUnmounted(() => { off(); window.removeEventListener('keydown', onKey) })
                   </span>
                 </td>
                 <td class="actions" @click.stop>
+                  <button v-if="e.active && e.installable_python?.length && e.status !== 'disabled'" class="primary"
+                    :disabled="busy" @click="askFix(e)">Install missing dependencies</button>
                   <button v-for="a in e.actions" :key="a" :disabled="busy" :class="{ danger: a === 'uninstall' }"
                     @click="onAction(e.id, a)">
                     {{ a[0].toUpperCase() + a.slice(1) }}
@@ -323,6 +376,36 @@ onUnmounted(() => { off(); window.removeEventListener('keydown', onKey) })
         </div>
       </div>
 
+      <!-- install missing dependencies -->
+      <div v-if="fix" class="backdrop inner" @click.self="closeFix">
+        <div class="confirm" role="dialog" aria-label="Install missing dependencies">
+          <h4>Install missing dependencies for {{ fix.name }}</h4>
+          <template v-if="!fixJob && !fixError">
+            <p>The extension asks for these Python packages. QUANTA will download and install them into its own
+              Python environment:</p>
+            <ul class="mono"><li v-for="p in fix.packages" :key="p">{{ p }}</li></ul>
+            <div class="buttons"><span class="grow" />
+              <button :disabled="busy" @click="closeFix">Cancel</button>
+              <button class="primary" :disabled="busy" @click="runFix">Install</button>
+            </div>
+          </template>
+          <template v-else>
+            <div v-if="fixRunning">Installing... <span class="muted">({{ fixJob.stage }})</span></div>
+            <div v-else-if="fixJob?.status === 'succeeded'" class="banner" :class="fixJob.result?.restart_required ? 'warnc' : 'ok'">
+              {{ fixOutcome() }}.
+              <template v-if="fixJob.result?.restart_required">Restart the QUANTA backend to use the updated packages: {{ fixJob.result.restart_reasons.join('; ') }}</template>
+              <template v-else-if="fixJob.result?.extension?.status !== 'loaded'">The extension did not load: {{ fixJob.result?.extension?.error ?? fixJob.result?.extension?.status }}</template>
+            </div>
+            <div v-if="fixError" class="banner bad">{{ fixError.message }}</div>
+            <details v-if="fixError?.raw || fixLog.length"><summary>Details</summary><pre class="mono">{{ fixError?.raw || fixLog.join('\n') }}</pre></details>
+            <div class="buttons"><span class="grow" />
+              <button v-if="fixError && fixError.kind !== 'no_uv'" :disabled="busy" @click="fixJob = null; fixError = null">Try again</button>
+              <button class="primary" :disabled="fixRunning" @click="closeFix">Close</button>
+            </div>
+          </template>
+        </div>
+      </div>
+
       <!-- packages -->
       <div v-if="tab === 'packages'" class="body">
         <template v-if="pkgs">
@@ -379,4 +462,7 @@ h4 { margin: 12px 0 4px; font-weight: 600; }
 .changes { margin: 6px 0; padding: 6px; background: var(--bg); border-radius: 4px; }
 .buttons { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
 .job { margin-top: 10px; }
+.backdrop.inner { position: absolute; z-index: 60; }
+.confirm { width: min(560px, 90vw); background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 12px 16px; }
+.confirm h4 { margin-top: 0; }
 </style>

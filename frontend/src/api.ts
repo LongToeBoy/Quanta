@@ -26,6 +26,8 @@ export const api = {
     req<any>('POST', '/api/extensions/plan', src),
   discardPlan: (token: string) => req<any>('DELETE', `/api/extensions/plan/${token}`),
   installExtension: (token: string) => req<any>('POST', '/api/extensions/install', { token, approve: true }),
+  installExtensionDeps: (id: string) =>
+    req<any>('POST', `/api/extensions/${encodeURIComponent(id)}/install-deps`, { approve: true }),
   job: (id: string) => req<any>('GET', `/api/extensions/jobs/${id}`),
   extensionAction: (id: string, action: string, cascade = false) =>
     req<any>('POST', `/api/extensions/${encodeURIComponent(id)}/${action}${cascade ? '?cascade=true' : ''}`),
@@ -40,10 +42,10 @@ export const api = {
   checkConnection: (b: { source_type: string; source_port: string; target_type: string; target_port: string
     source_interface?: PortSpec[] | null; target_interface?: PortSpec[] | null }) =>
     req<{ ok: boolean; reason: string | null }>('POST', '/api/check-connection', b),
-  editInterface: (wf: WorkflowDoc, node: string, iface: PortSpec[], onConflict = 'reject', container: string | null = null) =>
-    req<InterfaceChange>('POST', '/api/interface', { workflow: wf, node, interface: iface, on_conflict: onConflict, container }),
   compatibleNodes: (b: { type: string; port: string; side: 'out' | 'in'; interface?: PortSpec[] | null }) =>
     req<{ nodes: CompatibleNode[] }>('POST', '/api/compatible-nodes', b),
+  editInterface: (wf: WorkflowDoc, node: string, iface: PortSpec[], onConflict = 'reject', container: string | null = null) =>
+    req<InterfaceChange>('POST', '/api/interface', { workflow: wf, node, interface: iface, on_conflict: onConflict, container }),
   template: (type: string, iface: PortSpec[] | null) =>
     req<{ parameters: Record<string, unknown> | null }>('POST', `/api/nodes/${encodeURIComponent(type)}/template`, { interface: iface }),
   trustCheck: (wf: WorkflowDoc) => req<{ untrusted: { id: string; type: string; title?: string; parameters: Record<string, unknown> }[] }>('POST', '/api/trust/check', wf),
@@ -68,12 +70,12 @@ export const api = {
     req<{ ok: boolean }>('POST', `/api/runs/${id}/event`, { node, port, payload }),
   setParameter: (id: string, node: string, name: string, value: unknown) =>
     req<{ ok: boolean }>('POST', `/api/runs/${id}/parameter`, { node, name, value }),
+  setAutoRun: (id: string, node: string, enabled: boolean) =>
+    req<{ ok: boolean }>('POST', `/api/runs/${id}/auto_run`, { node, enabled }),
 }
 
 export function connectEvents(onEvent: (e: any) => void, onStatus: (connected: boolean) => void): () => void {
   let ws: WebSocket | null = null
-  setAutoRun: (id: string, node: string, enabled: boolean) =>
-    req<{ ok: boolean }>('POST', `/api/runs/${id}/auto_run`, { node, enabled }),
   let stopped = false
   let retry = 500
   const open = () => {

@@ -685,3 +685,113 @@ def test_server_install_flow(tmp_path, backend):
         assert c.post("/api/packages/remove", json={"names": ["fakepkg"]}).status_code == 403
         assert c.post("/api/packages/remove", json={"names": ["fakepkg"], "approve": True}).json()["removed"] == ["fakepkg"]
         assert c.get("/api/extensions/lock").json()["format"] == 1
+
+
+# ---------------------------------------------------------------- installing missing dependencies in place
+def bundled_with_missing(tmp_path, deps='["fakepkg>=1.0"]', code=None):
+    make_extension(tmp_path / "bundled", "a", "test.a", code or node_code("test.a.n"),
+                   f"python_dependencies = {deps}\n")
+
+
+def test_install_deps_installs_manifest_packages_and_loads(tmp_path, backend):
+    bundled_with_missing(tmp_path)
+    app = new_app(tmp_path, backend)
+    assert app.extensions.active()["test.a"].status == "missing_dependency"
+    inv = {e["id"]: e for e in app.manager.inventory()["extensions"]}
+    assert inv["test.a"]["installable_python"] == ["fakepkg>=1.0"]
+    job = app.manager.install_dependencies("test.a", approve=True, background=False)
+    assert job.status == "succeeded", job.error
+    assert job.kind == "install_deps" and job.extension == "test.a"
+    assert backend.pkgs["fakepkg"] == "2.0"
+    assert ("install", ["fakepkg>=1.0"]) in backend.calls
+    assert app.extensions.active()["test.a"].status == "loaded"
+    assert "test.a.n" in app.nodes
+    assert job.result["restart_required"] is False and job.result["extension"]["status"] == "loaded"
+    assert read_lock(tmp_path / ".quanta" / "extensions.lock.json")["packages"]["fakepkg"]["installed_for"] == ["test.a"]
+
+
+def test_install_deps_requires_approval_and_something_missing(tmp_path, backend):
+    bundled_with_missing(tmp_path)
+    app = new_app(tmp_path, backend)
+    with pytest.raises(ApprovalRequired):
+        app.manager.install_dependencies("test.a")
+    with pytest.raises(ExtensionServiceError, match="not installed"):
+        app.manager.install_dependencies("nope", approve=True)
+    assert not [c for c in backend.calls if c[0] == "install"]
+    app.manager.install_dependencies("test.a", approve=True, background=False)
+    with pytest.raises(ExtensionServiceError, match="no missing"):
+        app.manager.install_dependencies("test.a", approve=True)
+
+
+def test_install_deps_without_uv_is_plain(tmp_path, backend):
+    bundled_with_missing(tmp_path)
+    app = new_app(tmp_path, backend)
+    backend.available = lambda: "uv was not found"
+    with pytest.raises(ExtensionServiceError) as e:
+        app.manager.install_dependencies("test.a", approve=True)
+    assert "uv" in str(e.value) and e.value.detail["error_kind"] == "no_uv"
+    assert app.manager._mutex.acquire(blocking=False)  # lock was not left held
+    app.manager._mutex.release()
+
+
+def test_install_deps_conflict_is_explained_with_raw_log(tmp_path):
+    backend = FakeBackend(installed={"fakepkg": "1.0"}, index={"fakepkg": ["1.0", "2.0"]})
+    make_extension(tmp_path / "bundled", "a", "test.a", OK, 'python_dependencies = ["fakepkg==1.0"]\n')
+    make_extension(tmp_path / "bundled", "b", "test.b", OK, 'python_dependencies = ["fakepkg>=2.0"]\n')
+    app = new_app(tmp_path, backend)
+    assert app.extensions.active()["test.a"].status == "loaded"
+    job = app.manager.install_dependencies("test.b", approve=True, background=False)
+    assert job.status == "failed" and job.error_kind == "conflict"
+    assert "cannot be installed together" in job.error
+    assert any("No solution found" in line for line in job.log)
+    assert backend.pkgs["fakepkg"] == "1.0"
+
+
+def test_install_deps_network_failure(tmp_path, backend):
+    bundled_with_missing(tmp_path)
+    app = new_app(tmp_path, backend)
+    backend.fail_install = "error: Failed to fetch: https://pypi.org/simple/fakepkg/ (dns error)"
+    job = app.manager.install_dependencies("test.a", approve=True, background=False)
+    assert job.status == "failed" and job.error_kind == "no_network"
+    assert "internet connection" in job.error and "boom output" in "\n".join(job.log)
+    assert app.extensions.active()["test.a"].status == "missing_dependency"
+
+
+def test_install_deps_upgrading_imported_package_needs_restart(tmp_path):
+    import packaging
+    backend = FakeBackend(installed={"packaging": "0.0.1"}, index={"packaging": [packaging.__version__]})
+    make_extension(tmp_path / "bundled", "a", "test.a", OK, 'python_dependencies = ["packaging>=1"]\n')
+    app = new_app(tmp_path, backend)
+    job = app.manager.install_dependencies("test.a", approve=True, background=False)
+    assert job.status == "succeeded", job.error
+    assert job.result["restart_required"] is True
+    assert app.manager.inventory()["restart_required"] is True
+
+
+def test_install_deps_ignores_unrelated_and_inapplicable_requirements(tmp_path, backend):
+    bundled_with_missing(tmp_path, '["fakepkg", "winonly ; sys_platform == \'nonexistent\'"]')
+    app = new_app(tmp_path, backend)
+    assert app.manager.missing_requirements("test.a") == ["fakepkg"]
+
+
+def test_server_install_deps_endpoint(tmp_path, backend):
+    pytest.importorskip("fastapi")
+    import time
+    from fastapi.testclient import TestClient
+    from quanta.server import create_app
+
+    bundled_with_missing(tmp_path)
+    app = new_app(tmp_path, backend)
+    with TestClient(create_app(app, tmp_path / "wf")) as c:
+        assert c.post("/api/extensions/test.a/install-deps", json={}).status_code == 403
+        assert c.post("/api/extensions/nope/install-deps", json={"approve": True}).status_code == 400
+        job = c.post("/api/extensions/test.a/install-deps", json={"approve": True}).json()
+        assert job["kind"] == "install_deps"
+        for _ in range(100):
+            got = c.get(f"/api/extensions/jobs/{job['job_id']}").json()
+            if got["status"] != "running":
+                break
+            time.sleep(0.05)
+        assert got["status"] == "succeeded", got
+        assert "test.a.n" in {n["identifier"] for n in c.get("/api/nodes").json()}
+        assert c.post("/api/extensions/test.a/install-deps", json={"approve": True}).status_code == 400

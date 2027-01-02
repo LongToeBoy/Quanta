@@ -18,6 +18,7 @@ process, which is why nothing is imported before the user approves.
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 import threading
 import time
@@ -72,6 +73,38 @@ def _spec_ok(spec: str, version: str) -> bool:
     return not spec or SpecifierSet(spec).contains(Version(version), prereleases=True)
 
 
+_NETWORK = re.compile(r"dns error|failed to fetch|error sending request|connection (refused|reset|closed|error)|"
+                      r"timed out|network is unreachable|name or service not known|temporary failure in name|"
+                      r"tls|certificate|could not resolve|no route to host|unable to connect|"
+                      r"failed to (download|resolve)", re.IGNORECASE)
+_CONFLICT = re.compile(r"no solution found|conflict|unsatisf|cannot be used|incompatible|"
+                       r"no matching distribution|not found in the package registry|"
+                       r"there is no version of", re.IGNORECASE)
+
+
+def classify_install_failure(output: str) -> str:
+    """Coarse cause of a failed package installation, from the installer's output."""
+    if _NETWORK.search(output):
+        return "no_network"
+    if _CONFLICT.search(output):
+        return "conflict"
+    return "other"
+
+
+DEPS_MESSAGES = {
+    "no_uv": "QUANTA needs the free tool \"uv\" to install packages, and could not find it. Install uv "
+             "(https://docs.astral.sh/uv/getting-started/installation/), restart QUANTA, and try again.",
+    "no_network": "QUANTA could not download the packages. Check your internet connection (and any proxy or "
+                  "firewall), then try again.",
+    "conflict": "These packages cannot be installed together with the ones QUANTA and your other extensions "
+                "already need. Nothing was changed. Ask the extension's author for a compatible version.",
+    "build": "One of the packages is only available as source code, which QUANTA does not build for safety. "
+             "Install it yourself from a trusted source, then try again.",
+    "other": "The packages could not be installed. Nothing was changed by QUANTA. Open Details for the technical "
+             "log.",
+}
+
+
 def _quanta_ok(m: Manifest) -> str | None:
     if m.quanta and not _spec_ok(m.quanta, quanta.SDK_COMPATIBILITY_VERSION):
         return f"requires QUANTA {m.quanta}, this SDK is {quanta.SDK_COMPATIBILITY_VERSION}"
@@ -116,11 +149,15 @@ class Job:
     error: str | None = None
     started: float = field(default_factory=time.time)
     finished: float | None = None
+    kind: str = "install"              # install | install_deps
+    extension: str | None = None       # the extension a install_deps job is for
+    error_kind: str | None = None      # no_uv | no_network | conflict | build | other
 
     def to_dict(self) -> dict:
         return {"job_id": self.id, "token": self.token, "status": self.status, "stage": self.stage,
                 "log": self.log, "result": self.result, "error": self.error, "started": self.started,
-                "finished": self.finished}
+                "finished": self.finished, "kind": self.kind, "extension": self.extension,
+                "error_kind": self.error_kind}
 
 
 class ExtensionService:
@@ -753,6 +790,115 @@ class ExtensionService:
                 + "Python packages were kept; review them under removable packages",
                 "removable_packages": self.removable_packages()["removable"]}
 
+    # ------------------------------------------------------------------ repairing one extension
+    def missing_requirements(self, ext_id: str) -> list[str]:
+        """Requirements from the extension's manifest (and nothing else) that the environment lacks."""
+        rec = self._record(ext_id)
+        installed = self.backend.installed()
+        out = []
+        for dep in rec.manifest.python_dependencies:
+            req = Requirement(dep)
+            if applies(req) and not satisfied_by(req, installed.get(norm(req.name))):
+                out.append(dep)
+        return out
+
+    def install_dependencies(self, ext_id: str, approve: bool = False, background: bool = True) -> Job:
+        """Install the Python packages an installed extension declares but the environment lacks.
+        The package list always comes from the extension's manifest, never from the caller."""
+        if approve is not True:
+            raise ApprovalRequired("installing packages requires explicit approval")
+        needed = self.missing_requirements(ext_id)
+        if not needed:
+            raise ExtensionServiceError(f"'{ext_id}' has no missing Python dependencies")
+        job = Job(uuid.uuid4().hex[:12], "", kind="install_deps", extension=ext_id)
+        if self.backend.available():
+            job.error_kind = "no_uv"
+            raise ExtensionServiceError(DEPS_MESSAGES["no_uv"], {"error_kind": "no_uv",
+                                                                 "output": self.backend.available()})
+        if not self._mutex.acquire(blocking=False):
+            raise ExtensionServiceError("another extension operation is in progress")
+        self.jobs[job.id] = job
+        if background:
+            threading.Thread(target=self._run_deps_job, args=(job, needed), name=f"quanta-deps-{job.id}",
+                             daemon=True).start()
+        else:
+            self._run_deps_job(job, needed)
+        return job
+
+    def _fail_deps(self, job: Job, kind: str, output: str = "") -> None:
+        if output:
+            job.log.append(output[-4000:])
+        job.error_kind, job.error = kind, DEPS_MESSAGES[kind]
+        job.finished = time.time()
+        self._say(job, "failed", job.error, "failed")
+
+    def _run_deps_job(self, job: Job, needed: list[str]) -> None:
+        ext_id = job.extension
+        changes: list[dict] = []
+        try:
+            self._say(job, "verify", f"packages for {ext_id}: {', '.join(needed)}")
+            constraints, keep = self._constraints({ext_id})
+            unbuilt = [d for d in needed if needs_build(Requirement(d))]
+            if unbuilt:
+                return self._fail_deps(job, "build", "; ".join(f"{d} {BUILD_REQUIRED}" for d in unbuilt))
+            self._say(job, "resolve", "checking that the packages fit with the rest of QUANTA")
+            res = self.backend.resolve(needed, constraints)
+            if not res.ok:
+                kind = "build" if res.build_required else classify_install_failure(res.output + (res.error or ""))
+                return self._fail_deps(job, kind, res.output or res.error or "")
+            closure = requirement_closure([r for reqs in keep.values() for r in reqs], self.backend.requires())
+            harmed = []
+            for ch in res.changes:
+                roots = closure.get(norm(ch.name), set())
+                users = sorted(o for o, reqs in keep.items() if roots & set(reqs))
+                if ch.action in ("downgrade", "remove") and users:
+                    harmed.append(f"{ch.name} would change from {ch.old} to {ch.new or 'none'}, "
+                                  f"but {', '.join(users)} use it")
+            if harmed:
+                return self._fail_deps(job, "conflict", "\n".join(harmed) + "\n" + res.output)
+            imported = imported_distributions()
+            restart = [f"{c.name} {c.old} is already imported; the {c.action} needs a restart"
+                       for c in res.changes if c.old is not None and norm(c.name) in imported]
+
+            self._say(job, "python", f"installing with {self.backend.name}: {', '.join(needed)}")
+            ins = self.backend.install(needed, constraints, log=lambda line: self._say(job, "python", line))
+            changes = [c.to_dict() for c in ins.changes]
+            if not ins.ok:
+                return self._fail_deps(job, classify_install_failure(ins.output + (ins.error or "")),
+                                       ins.output or ins.error or "")
+
+            lock = self.lock()
+            for c in ins.changes:
+                key = norm(c.name)
+                if c.new is None:
+                    lock["packages"].pop(key, None)
+                    continue
+                entry = lock["packages"].setdefault(key, {"installed_for": []})
+                entry["version"] = c.new
+                entry["installed_for"] = sorted(set(entry["installed_for"]) | {ext_id})
+            self._save_lock(lock)
+
+            self.restart_reasons += restart
+            self._say(job, "load", f"loading {ext_id}")
+            rec = self.manager.active().get(ext_id)
+            if rec is not None and rec.status != LOADED:
+                loaded = self.call_in_main(self.manager.refresh)
+            else:
+                loaded = []
+            st = self._status(ext_id)
+            if st["status"] != LOADED and st["status"] != "disabled":
+                self._say(job, "load", f"{ext_id}: {st['status']}" + (f" ({st['error']})" if st["error"] else ""))
+            job.result = {"installed": [c["name"] for c in changes], "python_changes": changes, "loaded": loaded,
+                          "extension": st, "restart_required": bool(restart), "restart_reasons": restart}
+            job.finished = time.time()
+            self._say(job, "done", "packages installed" + ("; restart required" if restart else ""), "succeeded")
+        except Exception as exc:
+            log.error("dependency job %s crashed:\n%s", job.id, traceback.format_exc())
+            job.log.append(f"{type(exc).__name__}: {exc}")
+            self._fail_deps(job, "other")
+        finally:
+            self._mutex.release()
+
     def retry(self) -> list[str]:
         with self._exclusive():
             return self.call_in_main(self.manager.refresh)
@@ -855,6 +1001,8 @@ class ExtensionService:
                 d["compatibility"] = {"quanta": m.quanta or None, "python": m.python or None,
                                       "quanta_ok": _quanta_ok(m) is None, "python_ok": python_ok(m) is None}
                 d["dependents"] = self.manager.dependents(r.id, loaded_only=False) if d["active"] else []
+                d["installable_python"] = [p["requirement"] for p in py
+                                           if p["status"] in ("missing", "incompatible")] if d["active"] else []
             d["lock"] = lock["extensions"].get(r.id) if d["active"] else None
             actions = []
             if d["active"] and m is not None:

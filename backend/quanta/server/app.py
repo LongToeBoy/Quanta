@@ -9,7 +9,7 @@ import re
 import threading
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -85,6 +85,11 @@ class EventRequest(BaseModel):
     payload: Any = None
 
 
+class AutoRunRequest(BaseModel):
+    node: str
+    enabled: bool
+
+
 class ParameterRequest(BaseModel):
     node: str
     name: str
@@ -92,11 +97,6 @@ class ParameterRequest(BaseModel):
 
 
 class _Hub:
-class AutoRunRequest(BaseModel):
-    node: str
-    enabled: bool
-
-
     """Fans engine events out to WebSocket clients through bounded per-client queues."""
 
     def __init__(self, maxsize: int = 2000) -> None:
@@ -126,6 +126,10 @@ class SourceRequest(BaseModel):
 
 class InstallRequest(BaseModel):
     token: str
+    approve: bool = False
+
+
+class DepsRequest(BaseModel):
     approve: bool = False
 
 
@@ -310,6 +314,16 @@ def create_app(quanta: Quanta, workflows_dir: Path, static_dir: Path | None = No
         except ExtensionServiceError as exc:
             raise svc_error(exc) from None
 
+    @app.post("/api/extensions/{ext_id}/install-deps")
+    async def install_extension_deps(ext_id: str, body: DepsRequest):
+        """Install the missing Python packages the extension's manifest declares (background job)."""
+        bind_loop()
+        try:
+            job = await asyncio.to_thread(svc.install_dependencies, ext_id, body.approve)
+        except ExtensionServiceError as exc:
+            raise svc_error(exc) from None
+        return job.to_dict()
+
     @app.post("/api/extensions/{ext_id}/{action}")
     async def extension_action(ext_id: str, action: str, cascade: bool = False):
         bind_loop()
@@ -377,6 +391,10 @@ def create_app(quanta: Quanta, workflows_dir: Path, static_dir: Path | None = No
                                   quanta.nodes, quanta.types, body.source_interface, body.target_interface)
         return {"ok": reason is None, "reason": reason}
 
+    @app.post("/api/compatible-nodes")
+    def compatible(body: CompatibleRequest):
+        return {"nodes": compatible_nodes(body.type, body.port, body.side, quanta.nodes, quanta.types, body.interface)}
+
     @app.post("/api/interface")
     def edit_interface(body: InterfaceRequest):
         w = parse(body.workflow)
@@ -391,10 +409,6 @@ def create_app(quanta: Quanta, workflows_dir: Path, static_dir: Path | None = No
 
     @app.post("/api/nodes/{type_id}/template")
     def node_template(type_id: str, body: TemplateRequest):
-    @app.post("/api/compatible-nodes")
-    def compatible(body: CompatibleRequest):
-        return {"nodes": compatible_nodes(body.type, body.port, body.side, quanta.nodes, quanta.types, body.interface)}
-
         cls = quanta.nodes.get(type_id)
         if cls is None:
             raise HTTPException(404, f"unknown node type '{type_id}'")
@@ -563,6 +577,16 @@ def create_app(quanta: Quanta, workflows_dir: Path, static_dir: Path | None = No
             raise HTTPException(400, str(exc)) from None
         return {"ok": True}
 
+    @app.post("/api/runs/{run_id}/auto_run")
+    def set_auto_run(run_id: str, body: AutoRunRequest):
+        try:
+            get_rec(run_id).run.set_auto_run(body.node, body.enabled)
+        except KeyError as exc:
+            raise HTTPException(400, str(exc)) from None
+        except RunFinished as exc:
+            raise HTTPException(409, str(exc)) from None
+        return {"ok": True}
+
     @app.websocket("/api/ws")
     async def ws(socket: WebSocket):
         if not _origin_ok(socket.headers.get("origin")):
@@ -588,13 +612,3 @@ def create_app(quanta: Quanta, workflows_dir: Path, static_dir: Path | None = No
             return FileResponse(Path(static_dir) / "index.html")
 
     return app
-    @app.post("/api/runs/{run_id}/auto_run")
-    def set_auto_run(run_id: str, body: AutoRunRequest):
-        try:
-            get_rec(run_id).run.set_auto_run(body.node, body.enabled)
-        except KeyError as exc:
-            raise HTTPException(400, str(exc)) from None
-        except RunFinished as exc:
-            raise HTTPException(409, str(exc)) from None
-        return {"ok": True}
-
