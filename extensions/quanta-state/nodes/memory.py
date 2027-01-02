@@ -10,6 +10,22 @@ NUM = {"T": TypeVar("core.number", description="int or float")}
 NOTHING = None  # a json parameter of null means "no initial value"
 
 
+def initial_value(node):
+    """The ``initial`` parameter converted to the node's resolved ``$T`` (int <-> float when the
+    value allows it), so a numeric default never trips the output type check."""
+    v = node.parameters["initial"]
+    t = node.type_bindings.get("T")
+    if v is NOTHING or isinstance(v, bool):
+        return v
+    if t == "core.int" and isinstance(v, float):
+        if v.is_integer():
+            return int(v)
+        raise NodeError(f"parameter 'initial' is {v!r}, which is not a whole number, but this node holds core.int values")
+    if t == "core.float" and isinstance(v, int):
+        return float(v)
+    return v
+
+
 class Register(Node):
     """Stores the latched ``value`` when ``write`` fires and publishes it. ``read`` and ``@exec``
     re-publish the stored value; ``clear`` restores ``initial``. Later changes of the input do not
@@ -27,7 +43,7 @@ class Register(Node):
     run_in_thread = False
 
     def reset(self):
-        self._v = self.parameters["initial"]
+        self._v = initial_value(self)
 
     def process(self, inputs, ctx):
         port = ctx.event.port if ctx.event is not None else None
@@ -37,7 +53,7 @@ class Register(Node):
                 return
             self._v = inputs["value"]
         elif port == "clear":
-            self._v = self.parameters["initial"]
+            self._v = initial_value(self)
         if self._v is NOTHING:
             return
         return {"value": self._v}
@@ -75,7 +91,7 @@ class Previous(Node):
     run_in_thread = False
 
     def reset(self):
-        self._prev = self.parameters["initial"]
+        self._prev = initial_value(self)
 
     def process(self, inputs, ctx):
         out, self._prev = self._prev, inputs["value"]
@@ -101,9 +117,8 @@ class Delay(Node):
     def process(self, inputs, ctx):
         if "value" in inputs:
             return {"value": inputs["value"]}
-        if self.parameters["initial"] is NOTHING:
-            return None
-        return {"value": self.parameters["initial"]}
+        initial = initial_value(self)
+        return None if initial is NOTHING else {"value": initial}
 
 
 class Counter(Node):

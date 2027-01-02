@@ -156,3 +156,24 @@ def test_value_and_event_in_one_activation(app):
     assert a({"value": 5}, event="reset", metas={"value": Meta(seq=2)}) == {"total": 0}  # not new again
     q = Harness(app, S + "fifo")
     assert q({"value": "x"}, event="pop", metas={"value": Meta(seq=1)}) == {"value": "x", "size": 0}
+
+
+def test_initial_follows_the_resolved_type(app):
+    """The numeric default of Delay (0.0) must not break an int-typed loop; a fractional one says why."""
+    from quanta.sdk import NodeError as NE
+    res = app.run_sync(wf([("k", "quanta.timing.virtual_clock", {"count": 4}, {"auto_run": False}),
+                           ("one", "quanta.math.int_constant", {"value": 1}), ("add", "quanta.math.add", {}, {"auto_run": False}),
+                           ("d", S + "delay", {}, {"auto_run": False})],
+                          [("one.value", "add.b"), ("k.tick", "add.@exec"), ("k.tick", "d.@exec"),
+                           ("add.result", "d.value"), ("d.value", "add.a")]), mode="deterministic", retain_all=True)
+    assert res.status == "completed" and res.nodes["d"].failures == 0
+    assert res.output("add", "result") >= 1 and isinstance(res.output("add", "result"), int)
+    def held(initial, t):
+        h = Harness(app, S + "delay", initial=initial)
+        h.node.__class__ = h.node.__class__.bind({"T": t})
+        return h
+    d = held(2.0, "core.int")
+    assert d(cause="exec") == {"value": 2} and type(d(cause="exec")["value"]) is int
+    assert type(held(2, "core.float")(cause="exec")["value"]) is float
+    with pytest.raises(NE, match="not a whole number"):
+        held(0.5, "core.int")(cause="exec")
