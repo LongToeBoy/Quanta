@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { exposedParams } from '../exposed'
 import { computed, ref, watch } from 'vue'
 import type { Conflict, ParamDef, PortSpec } from '../types'
 import { api } from '../api'
@@ -24,7 +25,6 @@ const st = computed(() => (inst.value ? runtime.stats[key.value] : undefined))
 const pub = computed(() => (inst.value ? runtime.published[key.value] : undefined))
 const grp = computed(() => workflow.group(workflow.selected))
 const isSub = computed(() => inst.value?.type === SUBGRAPH)
-const subDef = computed(() => (isSub.value ? workflow.meta.subgraphs?.[inst.value!.subgraph ?? ''] : undefined))
 const structural = computed(() => workflow.isStructural(inst.value))
 const dash = useDashboard()
 const pins = computed(() => (inst.value && !structural.value ? dash.offers(def.value) : []))
@@ -63,18 +63,7 @@ async function useTemplate() {
 }
 
 // ----- subgraph instance: exposed parameters -----
-const exposed = computed(() => {
-  const d = subDef.value
-  if (!d) return []
-  const inner = workflow.defNodes(inst.value!.subgraph!)
-  return d.parameters.map((x) => {
-    const n = (inner.length ? inner : d.nodes).find((m) => m.id === x.node)
-    const pd = n ? catalog.byId.get(n.type)?.parameters.find((q) => q.name === x.parameter) : undefined
-    const base: ParamDef = pd ?? { name: x.parameter, display_name: x.parameter, type: 'str', default: undefined, description: '' }
-    const innerValue = n?.parameters?.[x.parameter]
-    return { name: x.name, label: x.display_name || x.name, def: { ...base, default: innerValue ?? base.default, description: x.description || base.description } }
-  })
-})
+const exposed = computed(() => (inst.value ? exposedParams(inst.value) : []))
 const running = computed(() => runtime.status === 'running')
 const triggerPorts = computed(() => [...CONTROL_IN, ...(inst.value ? workflow.portsOf(inst.value).event_inputs : []).map((p) => p.name)])
 const triggerPort = ref('@exec')

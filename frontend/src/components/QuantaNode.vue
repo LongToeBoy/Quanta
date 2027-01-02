@@ -8,6 +8,7 @@ import { useWorkflow } from '../stores/workflow'
 import { useRuntime } from '../stores/runtime'
 import VizView from './VizView.vue'
 import ControlWidget from './ControlWidget.vue'
+import QuickParams from './QuickParams.vue'
 
 const props = defineProps<NodeProps<{ inst: NodeInstance }>>()
 const catalog = useCatalog()
@@ -184,6 +185,7 @@ function displayText(d: { kind: string; data: any }) {
       </div>
     </div>
 
+    <QuickParams v-if="!missing && (isSub || !structural)" :inst="inst" :is-sub="isSub" :run-key="key" />
     <div v-if="prog && prog.fraction != null" class="qn-progress"><div :style="{ width: `${Math.round(prog.fraction * 100)}%` }" /></div>
     <ControlWidget v-if="widget" :inst="inst" :def="widget" :run-key="key" :edit-id="props.id" compact />
     <div v-else-if="rich" class="qn-viz">
