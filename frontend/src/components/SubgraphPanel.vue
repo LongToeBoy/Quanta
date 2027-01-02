@@ -47,8 +47,7 @@ function addExposed() {
   const { node, parameter, name } = pick.value
   if (!d || !node || !parameter || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) { error.value = 'Pick a node and a parameter, and give it a valid name.'; return }
   if (d.parameters.some((p) => p.name === name)) { error.value = `'${name}' is already exposed.`; return }
-  const pd = pickParams.value.find((p) => p.name === parameter)
-  const rec: ExposedParam = { name, node, parameter, display_name: pd?.display_name || name }
+  const rec: ExposedParam = { name, node, parameter, display_name: name }
   workflow.updateDef(props.defId, { parameters: [...d.parameters, rec] })
   pick.value = { node: '', parameter: '', name: '' }
   error.value = null

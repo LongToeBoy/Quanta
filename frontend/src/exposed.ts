@@ -16,7 +16,7 @@ export function exposedParams(inst: NodeInstance): ExposedParam[] {
     const pd = n ? catalog.byId.get(n.type)?.parameters.find((q) => q.name === x.parameter) : undefined
     const base: ParamDef = pd ?? { name: x.parameter, display_name: x.parameter, type: 'str', default: undefined, description: '' }
     const innerValue = n?.parameters?.[x.parameter]
-    return { name: x.name, label: x.display_name || x.name, def: { ...base, default: innerValue ?? base.default, description: x.description || base.description } }
+    return { name: x.name, label: x.name, def: { ...base, default: innerValue ?? base.default, description: x.description || base.description } }
   })
 }
 
