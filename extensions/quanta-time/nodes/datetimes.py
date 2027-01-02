@@ -81,7 +81,7 @@ def _zone_param(default: str = "UTC") -> Parameter:
 
 class CurrentTimestamp(Node):
     """The current wall-clock time (Unix seconds, UTC based) on each activation: at the start of
-    the run, on ``@exec``, or whenever ``trigger`` receives a value. ``source = activation`` uses
+    the run and on every ``@exec`` event (wire a clock or ``@done`` to it). ``source = activation`` uses
     the timestamp of the value or event that caused the activation instead, which is virtual
     time in a simulation and the original time in a replay."""
     identifier = "quanta.time.now"
@@ -89,7 +89,6 @@ class CurrentTimestamp(Node):
     category = CAT
     deterministic = False
     run_in_thread = False
-    inputs = {"trigger": Input("core.any", "any value: take a new timestamp", optional=True)}
     outputs = {"timestamp": Output("core.float", description="Unix seconds"),
                "iso": Output("core.string"), "ms": Output("core.int", description="Unix milliseconds")}
     parameters = {"source": Parameter("choice", default="wall", choices=("wall", "activation")),
@@ -105,14 +104,14 @@ class CurrentTimestamp(Node):
 class MonotonicTime(Node):
     """Monotonic clock readings for measuring durations: ``seconds`` never jumps when the wall
     clock is adjusted (it has no meaning across reboots), ``perf`` is the highest-resolution
-    counter, ``elapsed`` counts from this node's first activation in the run."""
+    counter, ``elapsed`` counts from this node's first activation in the run. Reads at the start of the run and on every ``@exec`` event
+    (wire a clock or ``@done`` to it)."""
     identifier = "quanta.time.monotonic"
     display_name = "Monotonic Time"
     category = CAT
     deterministic = False
     stateful = True
     run_in_thread = False
-    inputs = {"trigger": Input("core.any", "any value: take a new reading", optional=True)}
     outputs = {"seconds": Output("core.float"), "perf": Output("core.float"),
                "ns": Output("core.int", description="monotonic nanoseconds"),
                "elapsed": Output("core.float", description="seconds since the first activation")}

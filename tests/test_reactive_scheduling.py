@@ -274,3 +274,12 @@ def test_stale_non_constant_input_is_never_paired_with_fresh_data(app, mode):
            [("k.tick", "fast.@exec"), ("fast.count", "j.a"), ("one.count", "j.b")])
     app.run_sync(w, mode=mode)
     assert [s["in"] for s in seen] == [{"a": 0, "b": 0}]
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_time_readers_are_driven_by_exec_not_a_dummy_data_port(app, mode):
+    for t in ("quanta.time.monotonic", "quanta.time.now"):
+        assert "trigger" not in app.nodes.get(t).inputs
+    w = wf([("k", CLOCK, {"count": 3}, OFF), ("m", "quanta.time.monotonic", {}, OFF)], [("k.tick", "m.@exec")])
+    res = app.run_sync(w, mode=mode, retain_all=True)
+    assert ex(res, "m") == 3 and res.output("m", "elapsed") >= 0

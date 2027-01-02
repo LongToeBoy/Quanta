@@ -716,7 +716,7 @@ Version 0.1.0; folder `extensions/quanta-time/`; [README](../extensions/quanta-t
 
 | Node | Name | Summary |
 |---|---|---|
-| `quanta.time.now` | Current Timestamp | The current wall-clock time (Unix seconds, UTC based) on each activation: at the start of the run, on ``@exec``, or whenever ``trigger`` receives a value. |
+| `quanta.time.now` | Current Timestamp | The current wall-clock time (Unix seconds, UTC based) on each activation: at the start of the run and on every ``@exec`` event. |
 | `quanta.time.monotonic` | Monotonic Time | Monotonic clock readings for measuring durations: ``seconds`` never jumps when the wall clock is adjusted (it has no meaning across reboots), ``perf`` is the highest-resolution counter, ``elapsed`` counts from this node's first activation in the run. |
 | `quanta.time.datetime` | DateTime | Calendar components of a timestamp in a time zone (year, month, day, hour, minute, second with fraction, weekday 0 = Monday, day of year, ISO week, UTC offset), or, with ``components`` connected, the timestamp of the given components (missing ones default to the start of the period: month 1, day 1, 00:00:00). |
 | `quanta.time.format` | DateTime Format | Formats a timestamp as text: ``iso`` (ISO 8601, ``Z`` for UTC), ``unix`` (seconds), ``unix_ms`` or a strftime pattern such as ``%Y-%m-%d %H:%M:%S`` in ``timezone``. |

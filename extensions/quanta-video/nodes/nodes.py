@@ -188,13 +188,14 @@ class CameraCapture(Node):
 class CameraSnapshot(Node):
     """One frame from a camera: the latest grabbed frame, or with ``fresh`` the next one grabbed
     after this activation (waits up to ``timeout``). Connect a camera from Camera Open, or leave
-    it unconnected to open ``device`` here (kept open for the rest of the run)."""
+    it unconnected to open ``device`` here (kept open for the rest of the run). Takes a frame at the start of the
+    run and on every ``@exec`` event."""
     identifier = "quanta.video.snapshot"
     display_name = "Camera Snapshot"
     category = CAT
     side_effects = True
     stateful = True
-    inputs = {"camera": Input(CAMERA, optional=True), "trigger": Input("core.any", optional=True)}
+    inputs = {"camera": Input(CAMERA, optional=True)}
     outputs = {"frame": Output(FRAME), "image": Output(ARRAY), "camera": Output(CAMERA)}
     parameters = {**camera_params(),
                   "fresh": Parameter("bool", default=True),
