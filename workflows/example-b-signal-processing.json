@@ -9,7 +9,10 @@
     "extensions": {
       "quanta.audio": "0.1.0",
       "quanta.numpy": "0.1.0",
-      "quanta.visualization": "0.1.0"
+      "quanta.visualization": "0.1.0",
+      "quanta.state": "0.1.0",
+      "quanta.collections": "0.1.0",
+      "quanta.math": "0.1.0"
     }
   },
   "nodes": [
@@ -23,13 +26,13 @@
         "y": 0.0
       },
       "parameters": {
-        "device": "sim://sine?frequency=1000&amplitude=0.5",
         "sample_rate": 8000,
         "channels": 1,
         "block_size": 1024,
         "max_blocks": 0
       },
       "disabled": false,
+      "auto_run": true,
       "timing": {}
     },
     {
@@ -38,13 +41,14 @@
       "version": "1.0.0",
       "title": null,
       "position": {
-        "x": 270.0,
-        "y": 0.0
+        "x": 300.0,
+        "y": -90.0
       },
       "parameters": {
         "dtype": "float64"
       },
       "disabled": false,
+      "auto_run": false,
       "timing": {}
     },
     {
@@ -53,11 +57,12 @@
       "version": "1.0.0",
       "title": null,
       "position": {
-        "x": 540.0,
-        "y": 0.0
+        "x": 500.0,
+        "y": -90.0
       },
       "parameters": {},
       "disabled": false,
+      "auto_run": false,
       "timing": {}
     },
     {
@@ -66,14 +71,15 @@
       "version": "1.0.0",
       "title": null,
       "position": {
-        "x": 810.0,
-        "y": 0.0
+        "x": 680.0,
+        "y": -100.0
       },
       "parameters": {
         "window": "hann",
         "length": 1024
       },
       "disabled": false,
+      "auto_run": false,
       "timing": {}
     },
     {
@@ -82,11 +88,12 @@
       "version": "1.0.0",
       "title": null,
       "position": {
-        "x": 1080.0,
-        "y": 0.0
+        "x": 860.0,
+        "y": -100.0
       },
       "parameters": {},
       "disabled": false,
+      "auto_run": false,
       "timing": {}
     },
     {
@@ -95,17 +102,18 @@
       "version": "1.0.0",
       "title": null,
       "position": {
-        "x": 1350.0,
-        "y": 0.0
+        "x": 1050.0,
+        "y": -110.0
       },
       "parameters": {
         "scale": "db",
         "normalize": true,
         "length": 1024,
         "one_sided": true,
-        "floor_db": -140.0
+        "floor_db": -140
       },
       "disabled": false,
+      "auto_run": false,
       "timing": {}
     },
     {
@@ -114,16 +122,17 @@
       "version": "1.0.0",
       "title": null,
       "position": {
-        "x": 1620.0,
-        "y": 0.0
+        "x": 1290.0,
+        "y": -340.0
       },
       "parameters": {
         "title": "Spectrum",
         "input": "spectrum",
-        "sample_rate": 8000.0,
+        "sample_rate": 8000,
         "unit": "dB"
       },
       "disabled": false,
+      "auto_run": false,
       "timing": {}
     },
     {
@@ -132,14 +141,15 @@
       "version": "1.0.0",
       "title": null,
       "position": {
-        "x": 270.0,
-        "y": 195.0
+        "x": 280.0,
+        "y": 70.0
       },
       "parameters": {
         "title": "Waveform",
         "window": 256
       },
       "disabled": false,
+      "auto_run": false,
       "timing": {}
     },
     {
@@ -148,11 +158,12 @@
       "version": "1.0.0",
       "title": null,
       "position": {
-        "x": 1620.0,
-        "y": 195.0
+        "x": 930.0,
+        "y": 140.0
       },
       "parameters": {},
       "disabled": false,
+      "auto_run": false,
       "timing": {}
     },
     {
@@ -161,8 +172,8 @@
       "version": "1.0.0",
       "title": null,
       "position": {
-        "x": 1890.0,
-        "y": 195.0
+        "x": 1230.0,
+        "y": 160.0
       },
       "parameters": {
         "title": "Peak level",
@@ -170,6 +181,111 @@
         "decimals": 1
       },
       "disabled": false,
+      "auto_run": false,
+      "timing": {}
+    },
+    {
+      "id": "rolling_buffer",
+      "type": "quanta.state.rolling_buffer",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1440.0,
+        "y": 0.0
+      },
+      "parameters": {
+        "capacity": 200
+      },
+      "disabled": false,
+      "auto_run": false,
+      "timing": {}
+    },
+    {
+      "id": "shape",
+      "type": "core.subgraph",
+      "version": "1.0.0",
+      "title": "Shape",
+      "position": {
+        "x": 1470.0,
+        "y": 310.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "auto_run": false,
+      "timing": {},
+      "subgraph": "sg_shape"
+    },
+    {
+      "id": "image",
+      "type": "quanta.visualization.image",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1960.0,
+        "y": -70.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "auto_run": false,
+      "timing": {}
+    },
+    {
+      "id": "reshape",
+      "type": "quanta.numpy.reshape",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1710.0,
+        "y": -10.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "auto_run": false,
+      "timing": {}
+    },
+    {
+      "id": "transpose",
+      "type": "quanta.numpy.transpose",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1720.0,
+        "y": 170.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "auto_run": false,
+      "timing": {}
+    },
+    {
+      "id": "clip",
+      "type": "quanta.numpy.clip",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 1760.0,
+        "y": 320.0
+      },
+      "parameters": {
+        "minimum": -100,
+        "maximum": -30
+      },
+      "disabled": false,
+      "auto_run": false,
+      "timing": {}
+    },
+    {
+      "id": "heatmap",
+      "type": "quanta.visualization.heatmap",
+      "version": "1.0.0",
+      "title": null,
+      "position": {
+        "x": 990.0,
+        "y": -380.0
+      },
+      "parameters": {},
+      "disabled": false,
+      "auto_run": false,
       "timing": {}
     }
   ],
@@ -272,7 +388,253 @@
         "node": "level",
         "port": "value"
       }
+    },
+    {
+      "id": "c_mye4cf87",
+      "source": {
+        "node": "mag",
+        "port": "result"
+      },
+      "target": {
+        "node": "rolling_buffer",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c_mye4w9sx",
+      "source": {
+        "node": "reshape",
+        "port": "array"
+      },
+      "target": {
+        "node": "transpose",
+        "port": "array"
+      }
+    },
+    {
+      "id": "make_list.list->reshape.shape",
+      "source": {
+        "node": "shape",
+        "port": "list"
+      },
+      "target": {
+        "node": "reshape",
+        "port": "shape"
+      }
+    },
+    {
+      "id": "c_mye52rus",
+      "source": {
+        "node": "rolling_buffer",
+        "port": "window"
+      },
+      "target": {
+        "node": "clip",
+        "port": "array"
+      }
+    },
+    {
+      "id": "c_mye52u8f",
+      "source": {
+        "node": "clip",
+        "port": "result"
+      },
+      "target": {
+        "node": "reshape",
+        "port": "array"
+      }
+    },
+    {
+      "id": "c_mye52zgs",
+      "source": {
+        "node": "transpose",
+        "port": "array"
+      },
+      "target": {
+        "node": "image",
+        "port": "value"
+      }
+    },
+    {
+      "id": "c_mye561gk",
+      "source": {
+        "node": "mag",
+        "port": "result"
+      },
+      "target": {
+        "node": "heatmap",
+        "port": "value"
+      }
     }
   ],
-  "ui": {}
+  "ui": {},
+  "subgraphs": {
+    "sg_shape": {
+      "id": "sg_shape",
+      "name": "Shape",
+      "description": "",
+      "category": "Subgraphs",
+      "version": "1.0.0",
+      "interface": [
+        {
+          "id": "out_list",
+          "name": "list",
+          "kind": "data",
+          "direction": "out",
+          "type": "core.list"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "x",
+          "node": "int_constant",
+          "parameter": "value",
+          "display_name": "value"
+        },
+        {
+          "name": "y",
+          "node": "int_constant2",
+          "parameter": "value",
+          "display_name": "value"
+        }
+      ],
+      "nodes": [
+        {
+          "id": "group_input",
+          "type": "core.group_input",
+          "version": "1.0.0",
+          "title": "Group Input",
+          "position": {
+            "x": 1010.0,
+            "y": 410.0
+          },
+          "parameters": {},
+          "disabled": false,
+          "auto_run": false,
+          "timing": {}
+        },
+        {
+          "id": "group_output",
+          "type": "core.group_output",
+          "version": "1.0.0",
+          "title": "Group Output",
+          "position": {
+            "x": 1770.0,
+            "y": 410.0
+          },
+          "parameters": {},
+          "disabled": false,
+          "auto_run": false,
+          "timing": {}
+        },
+        {
+          "id": "make_list",
+          "type": "quanta.collections.make_list",
+          "version": "1.0.0",
+          "title": null,
+          "position": {
+            "x": 1510.0,
+            "y": 410.0
+          },
+          "parameters": {},
+          "disabled": false,
+          "auto_run": false,
+          "timing": {},
+          "interface": [
+            {
+              "id": "item0",
+              "name": "item0",
+              "kind": "data",
+              "direction": "in",
+              "type": "core.any",
+              "optional": false,
+              "constraints": {},
+              "description": ""
+            },
+            {
+              "id": "item1",
+              "name": "item1",
+              "kind": "data",
+              "direction": "in",
+              "type": "core.any",
+              "optional": false,
+              "constraints": {},
+              "description": ""
+            }
+          ]
+        },
+        {
+          "id": "int_constant",
+          "type": "quanta.math.int_constant",
+          "version": "1.0.0",
+          "title": null,
+          "position": {
+            "x": 1250.0,
+            "y": 360.0
+          },
+          "parameters": {
+            "value": -1
+          },
+          "disabled": false,
+          "auto_run": true,
+          "timing": {}
+        },
+        {
+          "id": "int_constant2",
+          "type": "quanta.math.int_constant",
+          "version": "1.0.0",
+          "title": null,
+          "position": {
+            "x": 1250.0,
+            "y": 470.0
+          },
+          "parameters": {
+            "value": 513
+          },
+          "disabled": false,
+          "auto_run": true,
+          "timing": {}
+        }
+      ],
+      "connections": [
+        {
+          "id": "c_mye4j96e",
+          "source": {
+            "node": "int_constant",
+            "port": "value"
+          },
+          "target": {
+            "node": "make_list",
+            "port": "item0"
+          }
+        },
+        {
+          "id": "c_mye4jia3",
+          "source": {
+            "node": "int_constant2",
+            "port": "value"
+          },
+          "target": {
+            "node": "make_list",
+            "port": "item1"
+          }
+        },
+        {
+          "id": "make_list_list_out",
+          "source": {
+            "node": "make_list",
+            "port": "list"
+          },
+          "target": {
+            "node": "group_output",
+            "port": "list"
+          }
+        }
+      ],
+      "requirements": {
+        "extensions": {}
+      },
+      "ui": {}
+    }
+  }
 }

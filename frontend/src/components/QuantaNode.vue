@@ -236,7 +236,7 @@ function displayText(d: { kind: string; data: any }) {
 .qn.s-cancelled .qn-state { background: #5d4a1e; }
 .qn-head { display: flex; align-items: center; gap: 6px; padding: 5px 8px; background: var(--panel-2); border-radius: 6px 6px 0 0; }
 .qn-title { font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.qn-state { font-size: 10px; padding: 0 5px; border-radius: 3px; background: #3a3f4b; color: var(--text); }
+.qn-state { font-size: 10px; padding: 0 5px; min-width: 9.5ch; box-sizing: content-box; text-align: center; border-radius: 3px; background: #3a3f4b; color: var(--text); }
 .qn-issue { font-size: 10px; min-width: 16px; text-align: center; border-radius: 8px; background: var(--error); color: #fff; }
 .qn-issue.warn { background: var(--warn); color: #222; }
 .qn-missing { padding: 6px 8px; color: var(--error); }
@@ -281,5 +281,5 @@ function displayText(d: { kind: string; data: any }) {
 .qn-timing { font-size: 10px; padding: 0 6px; color: var(--muted); background: transparent; border-color: transparent; }
 .qn-timing.on, .qn-timing:hover { color: var(--control); }
 .qn-timing.set { color: var(--control); }
-.qn-stats { font-size: 10px; color: var(--muted); margin-left: auto; }
+.qn-stats { font-size: 10px; color: var(--muted); margin-left: auto; font-variant-numeric: tabular-nums; }
 </style>
