@@ -634,6 +634,8 @@ const lastLog = computed(() => runtime.logs[runtime.logs.length - 1])
         :delete-key-code="['Delete', 'Backspace']"
         :default-edge-options="{ type: 'default' }"
         :snap-to-grid="true"
+        :selection-key-code="['Control', 'Meta']"
+        :multi-selection-key-code="['Control', 'Meta']"
         :snap-grid="[10, 10]"
         :min-zoom="0.1"
         @connect="onConnect"

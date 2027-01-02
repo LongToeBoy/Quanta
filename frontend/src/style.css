@@ -56,6 +56,9 @@ details[open] > summary { color: var(--text); }
 
 /* vue flow */
 .vue-flow { background: var(--bg); }
+/* Selected nodes are marked by their own highlight; no box around the group. */
+.vue-flow__nodesselection { pointer-events: none; }
+.vue-flow__nodesselection-rect { background: transparent !important; border: 0 !important; box-shadow: none !important; pointer-events: none; }
 .vue-flow__minimap { background: var(--panel); }
 .vue-flow__controls-button { background: var(--panel-2); border-bottom-color: var(--border); fill: var(--text); }
 .vue-flow__controls-button svg { fill: var(--text); }

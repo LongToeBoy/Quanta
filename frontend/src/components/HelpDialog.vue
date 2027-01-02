@@ -12,7 +12,7 @@ const shortcuts: [string, string][] = [
   [`${props.mod}A`, 'Select all nodes and connections'],
   [`${props.mod}S`, 'Save the workflow'],
   ['Delete, Backspace', 'Delete the selection'],
-  ['Shift+drag', 'Select an area'],
+  [`${props.mod}drag`, 'Select an area (adds to the selection)'],
   [`${props.mod}click`, 'Add to or remove from the selection'],
   ['Double-click a subgraph node', 'Open it'],
   ['Right-click', 'Context menu: group, subgraph, pin to dashboard'],
