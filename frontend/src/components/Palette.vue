@@ -79,7 +79,6 @@ function onDragStart(e: DragEvent, type: string) {
       </template>
     </div>
     <p v-if="!rows.length && !comps.length && !catalog.error" class="muted pad">No nodes match.</p>
-    <a v-if="view.hidden" class="hidden-hint" title="Customize the palette" @click="palette.customizing = true">{{ view.hidden }} hidden</a>
   </div>
 </template>
 
@@ -92,8 +91,6 @@ function onDragStart(e: DragEvent, type: string) {
 .ver { font-size: 10px; }
 .caret { display: inline-block; width: 12px; }
 .count { margin-left: 6px; opacity: .6; text-transform: none; }
-.hidden-hint { display: block; margin-top: 8px; font-size: 11px; color: var(--muted); cursor: pointer; }
-.hidden-hint:hover { color: var(--accent); }
 .item { display: flex; align-items: center; justify-content: space-between; padding: 3px 6px 3px 14px; border-radius: 4px; cursor: grab; }
 .item:hover { background: var(--panel-2); }
 .add { padding: 0 6px; font-size: 12px; line-height: 16px; visibility: hidden; }
