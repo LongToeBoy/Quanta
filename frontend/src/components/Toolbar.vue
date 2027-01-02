@@ -6,11 +6,13 @@ import { useRuntime } from '../stores/runtime'
 import TrustDialog from './TrustDialog.vue'
 import AutoOffDialog from './AutoOffDialog.vue'
 import { hasAutoNode } from '../editor/autorun'
+import { useCatalog } from '../stores/catalog'
 
 const props = defineProps<{ view: 'editor' | 'dashboard' }>()
 const emit = defineEmits<{ loaded: [] ; issues: []; extensions: []; view: [v: 'editor' | 'dashboard'] }>()
 const workflow = useWorkflow()
 const runtime = useRuntime()
+const catalog = useCatalog()
 const files = ref<{ name: string; title?: string; error?: string }[]>([])
 const saveName = ref('')
 const mode = ref('')
@@ -72,7 +74,7 @@ async function run() {
   if (until.value) options.until = until.value
   if (maxActivations.value) options.max_activations = maxActivations.value
   const doc = workflow.toDoc()
-  if (!hasAutoNode(doc)) { idleFor.value = options; return }
+  if (!hasAutoNode(doc, (t) => !!catalog.byId.get(t)?.flags.source)) { idleFor.value = options; return }
   await start(doc, options)
 }
 async function start(doc: ReturnType<typeof workflow.toDoc>, options: Record<string, unknown>) {

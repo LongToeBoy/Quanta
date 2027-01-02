@@ -78,7 +78,9 @@ def test_not_ready_is_counted_not_waited(app):
     w = wf([("k", CLOCK, {"count": 4}), ("never", "delay"), ("r", "test_rec")],
            [("k.tick", "r.@exec"), ("never.value", "r.x")])
     res = app.run_sync(w)
-    assert res.status == "completed" and res.nodes["r"].not_ready == 4 and res.nodes["r"].executions == 0
+    assert res.nodes["r"].not_ready == 4 and res.nodes["r"].executions == 0
+    # an @exec that cannot get its input, with nothing upstream to produce it, is a dependency error (not a silent skip)
+    assert res.nodes["r"].failures == 4 and "missing required input 'x' (from never.value)" in str(res.nodes["r"].error)
 
 
 def _busy_wf(policy: dict):

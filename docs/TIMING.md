@@ -42,11 +42,38 @@ class with `auto = ...`. A workflow instance can override it in `timing.auto`.
 * `never` (default when the node declares event inputs): activate only on events.
 
 **Automatic-execution switch.** Each node instance has `auto_run` (workflow field; missing or
-`null` means on). When off, the node is not activated by the automatic policy (new data, or the
-`once` start at run start); it still receives and keeps data, and events on `@exec`, `@publish`
-and declared event inputs still activate it. It is independent of `disabled` and can be changed
-during a run (`Run.set_auto_run`, `POST /api/runs/{id}/auto_run`, event `node_auto`). Turning it on
-applies the normal policy to data not yet consumed; consumed data does not run again.
+`null` means on in the engine). Off disables *autonomous* execution only, never reaction:
+
+* An Off node does not start by itself: no `once` start at run start, and no run merely because its inputs
+  are populated.
+* Explicit events (`@exec`, `@publish`, declared event inputs) activate it whatever the switch says.
+* When an upstream node publishes fresh data and the Off node's required inputs are then satisfied, it becomes
+  eligible and runs, exactly as an On node would; the cascade continues transitively. So
+  `Clock -> @exec Random -> Multiply -> Display` runs completely per tick with every node Off.
+* On keeps its policy: it also starts at run start and is requested as soon as it has inputs. Sources (clocks,
+  devices) emit whatever their switch says.
+
+Execution needs a trigger: fresh data on a port (or an event). Inputs that stay populated never re-run a node.
+A node with several data inputs runs when at least one input is fresh and no other non-constant input is stale while
+its producer can still publish (it waits for that value instead of pairing it with old data). Inputs of a diamond
+must derive from the same upstream run: an ancestor that reaches two inputs through different paths may not
+appear at two different versions, so a join runs once per upstream run and never mixes generations. Constants
+(nodes with nothing upstream) are reused as often as needed. Loops (data cycles) are exempt from this lineage check.
+
+*Requests that cannot be served.* An automatic request (an On node asked to run at Run or when switched On) and an
+explicit `@exec`/event request are real requests to execute. If a required input has no value:
+
+* no upstream producer is running or scheduled: a **dependency error**. The node enters the error state and emits
+  `@error`, with a message naming the missing ports and their upstream sources. Inactive producers are never
+  run on the node's behalf;
+* an upstream producer is running or scheduled: the request waits (one request at most; a newer one replaces it) and
+  runs when the input arrives, or fails as above if the producers finish without delivering it;
+* data arriving passively into an Off node with other inputs still missing: the node waits, with no error;
+* inputs present, including configured constants and defaults/optional inputs: the node runs normally.
+
+The switch is independent of `disabled` and can be changed during a run (`Run.set_auto_run`,
+`POST /api/runs/{id}/auto_run`, event `node_auto`). Turning it on makes the autonomous request for data not yet
+consumed; consumed data does not run again.
 
 **Input latching.** The data inputs are snapshotted when the activation is *created*, not when
 it starts running. The snapshot holds references to values, not copies. When an event activates

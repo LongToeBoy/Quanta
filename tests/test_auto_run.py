@@ -1,5 +1,6 @@
-"""Per-node automatic scheduling switch (NodeInstance.auto_run): off = no data- or start-driven runs, data is still
-received and retained, and explicit events still work; on = the existing policy; None (old files) = on."""
+"""Per-node automatic scheduling switch (NodeInstance.auto_run): off = no autonomous execution (no start at run, no
+self-triggered run), but reaction to fresh upstream data and to explicit events is unchanged; on = the existing
+policy; None (old files) = on. Cascades and dependency errors: test_reactive_scheduling.py."""
 from conftest import wf
 
 M = "quanta.math."
@@ -24,10 +25,17 @@ def test_default_none_runs_as_before(app):
     assert res.status == "completed" and res.output("n", "result") == 7.0
 
 
-def test_downstream_off_receives_but_does_not_run(app):
+def test_downstream_off_still_runs_on_fresh_upstream_data(app):
     res = app.run_sync(chain({"auto_run": True}, {"auto_run": False}), retain_all=True)
     assert res.status == "completed" and res.output("k1", "value") == 3.0
-    assert not _has(res, "n", "result")
+    assert res.output("n", "result") == 7.0
+
+
+def test_off_node_with_partial_upstream_data_waits_without_error(app):
+    w = wf([("k1", "constant", {"value": 3.0}, {"auto_run": True}), ("k2", "constant", {"value": 4.0}, {"auto_run": False}),
+            ("n", M + "add", {}, {"auto_run": False})], [("k1.value", "n.a"), ("k2.value", "n.b")])
+    res = app.run_sync(w, retain_all=True)
+    assert not _has(res, "n", "result") and res.nodes["n"].error is None
 
 
 def test_source_off_prevents_start_and_is_persisted(app):
@@ -57,12 +65,12 @@ def _live(app, w, mode, steps):
 
 
 @pytest.mark.parametrize("mode", ["deterministic", "realtime"])
-def test_turning_on_runs_pending_data_once_and_never_twice(app, mode):
+def test_toggling_never_reruns_consumed_data(app, mode):
     w = chain({}, {"auto_run": False})
     seen = {}
 
     async def steps(run):
-        assert run.rt["n"].stats.executions == 0
+        assert run.rt["n"].stats.executions == 1  # it ran when the upstream constants published
         run.set_auto_run("n", True)
         await asyncio.sleep(0.15)
         seen["after_on"] = run.rt["n"].stats.executions
@@ -72,7 +80,7 @@ def test_turning_on_runs_pending_data_once_and_never_twice(app, mode):
         seen["after_toggle"] = run.rt["n"].stats.executions
 
     res = _live(app, w, mode, steps)
-    assert seen == {"after_on": 1, "after_toggle": 1}
+    assert seen == {"after_on": 1, "after_toggle": 1}  # consumed data never runs twice
     assert res.output("n", "result") == 7.0
 
 

@@ -27,7 +27,8 @@ class NodeInstance(_Open):
     position: Position = Field(default_factory=Position)
     parameters: dict[str, Any] = Field(default_factory=dict)
     disabled: bool = False
-    # Automatic scheduling per instance; None (files older than the switch) behaves as true.
+    # Autonomous scheduling per instance (start at run, request on arming). Off still reacts to fresh upstream data and
+    # explicit events. None (files older than the switch) behaves as true.
     auto_run: bool | None = None
     timing: dict[str, Any] = Field(default_factory=dict)  # auto, busy, queue_size, max_parallel
     # Per-instance ports for nodes with a dynamic interface (see quanta.sdk.interface). None = class default.

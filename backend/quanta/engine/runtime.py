@@ -39,6 +39,11 @@ log = logging.getLogger("quanta.engine")
 THREAD_GRACE = 3.0  # seconds a cancelled run waits for node threads before force-closing resources
 
 
+class DependencyError(NodeError):
+    """A request to run a node (automatic or explicit) found required inputs missing with nothing upstream scheduled
+    to produce them."""
+
+
 class NodeState(str, Enum):
     IDLE = "idle"
     WAITING = "waiting"
@@ -191,23 +196,30 @@ class Activation:
     # (realtime only). gate_state: None while it runs, then True (start) or False (never start).
     gates: list = field(default_factory=list)
     gate_state: bool | None = None
+    lineage: dict = field(default_factory=dict)  # producer node -> activation id its inputs derive from
 
 
 class _Slot:
-    __slots__ = ("value", "meta", "waiting")
+    __slots__ = ("value", "meta", "waiting", "lineage")
 
-    def __init__(self, value: Any, meta: Meta, waiting: set[str] | None) -> None:
+    def __init__(self, value: Any, meta: Meta, waiting: set[str] | None, lineage: dict | None = None) -> None:
         self.value, self.meta, self.waiting = value, meta, waiting
+        self.lineage = lineage or {}
 
 
 class _NodeRT:
     def __init__(self, nid: str, cls: type[Node], inst: Node, cfg, order: int) -> None:
         self.id, self.cls, self.inst, self.cfg, self.order = nid, cls, inst, cfg, order
         self.disabled = cfg.disabled
-        # Automatic scheduling switch (None in old files = on, so they keep running as before). Off: the node still
-        # receives and retains data and answers @exec / @publish / event inputs; only data- and start-driven runs stop.
+        # Autonomous-execution switch (None in old files = on). It decides whether the node starts on its own (a start
+        # with no inputs, and the request to run that Run arms). Off does not stop reactive execution: new upstream
+        # data, @exec and other events still run the node.
         self.auto_on = cfg.auto_run is not False
         self.once_done = False
+        self.inflight = 0  # activations created and not yet finished: the node is scheduled
+        self.streams = 0  # live stream tasks, which keep publishing after their activation ended
+        self.armed = False  # an autonomous request is open and waits for its inputs
+        self.deferred: deque = deque()  # an explicit request (cause, event) waiting for its inputs
         t = cfg.timing or {}
         self.data_in: dict[str, tuple[str, str]] = {}
         self.exec_connected = False
@@ -326,10 +338,15 @@ class Run:
         # all_new, the port is one of its trigger ports, and it has no event inputs.
         self.releasable: set[tuple[str, str]] = set()
         for key, consumers in self.data_out.items():
-            if key[0] not in self.retain and all(self._never_rereads(self.rt[n], p) for n, p in consumers):
+            if (key[0] not in self.retain and not self._is_constant_root(key[0])
+                    and all(self._never_rereads(self.rt[n], p) for n, p in consumers)):
                 self.releasable.add(key)
 
         self.slots: dict[tuple[str, str], _Slot] = {}
+        self._open_req: set[str] = set()  # nodes with an armed or deferred request
+        self._dep_errors: list[tuple] = []
+        self._src_done: set[str] = set()
+        self._cyclic = self._data_cycle_nodes()
         self.outputs: dict[str, dict[str, Any]] = {}
         self.trace: list[tuple] = []
         self._seq = 0
@@ -370,6 +387,28 @@ class Run:
         for r in self.rt.values():
             if r.disabled:
                 r.stats.state = NodeState.DISABLED.value
+
+    def _is_constant_root(self, nid: str) -> bool:
+        """A node nothing feeds and that is not a source publishes once; its value stays available to later runs of
+        its consumers."""
+        return not self.upstream.get(nid) and not self.rt[nid].cls.is_source()
+
+    def _data_cycle_nodes(self) -> set[str]:
+        adj: dict[str, set[str]] = {}
+        for (src, _), targets in self.data_out.items():
+            adj.setdefault(src, set()).update(t for t, _ in targets)
+        cyc = set()
+        for start in adj:
+            seen, stack = set(), list(adj.get(start, ()))
+            while stack:
+                n = stack.pop()
+                if n == start:
+                    cyc.add(start)
+                    break
+                if n not in seen:
+                    seen.add(n)
+                    stack.extend(adj.get(n, ()))
+        return cyc
 
     def _never_rereads(self, r: _NodeRT, port: str) -> bool:
         return (r.auto == "all_new" and not r.cls.event_inputs and not r.publish_connected
@@ -509,9 +548,9 @@ class Run:
         self.rt[node_id].inst.set_parameter(name, value)
 
     def set_auto_run(self, node_id: str, enabled: bool) -> None:
-        """Switch a node's automatic scheduling on or off during the run. Thread-safe. Turning it on runs the node once if
-        its automatic policy says it is ready (unconsumed data, or a start it has not had); nothing runs twice, because
-        readiness is judged on the data already consumed."""
+        """Switch a node's automatic scheduling on or off during the run. Thread-safe. Turning it on makes the node's autonomous request (a
+        start it has not had, or a run on data it has not consumed); nothing runs twice, because readiness is judged on
+        the data already consumed. Off never blocks reaction to fresh upstream data or explicit events."""
         if node_id not in self.rt:
             raise KeyError(f"unknown node '{node_id}'")
         if not self._on_loop(self._set_auto_run, node_id, bool(enabled)):
@@ -523,8 +562,12 @@ class Run:
             return
         r.auto_on = enabled
         self._emit({"type": "node_auto", "node": node_id, "auto_run": enabled})
-        if not enabled or r.disabled:
+        if not enabled:
+            r.armed = False  # an autonomous request no longer stands; an explicit one (deferred) does
             return
+        if r.disabled:
+            return
+        self._arm(r)
         if self.mode == "deterministic" or self._loop is None:
             if r.auto == "once" and not r.once_done:
                 r.once_done = True
@@ -544,6 +587,7 @@ class Run:
             acts = self._react_rt([node_id], [])
         for a in acts:
             self._spawn(self._admit_rt(a))
+        self._spawn(self._sweep_rt())
 
     def send_event(self, node_id: str, port: str = "@exec", payload: Any = None) -> None:
         """Deliver an event from outside the run (UI button, API call). Thread-safe."""
@@ -629,14 +673,33 @@ class Run:
         return req or list(r.data_in)
 
     def _ready(self, r: _NodeRT) -> bool:
-        """Data-driven readiness under the automatic policy."""
-        if r.disabled or not r.auto_on or r.auto not in ("all_new", "any_new"):
+        """Reactive readiness under the node's data policy. It does not depend on the autonomous-execution switch:
+        a node runs when new upstream data completes its inputs, whether or not it is switched on."""
+        if r.disabled or r.auto not in ("all_new", "any_new"):
             return False
         def new(p: str) -> bool:
             s = self.slots.get(r.data_in[p])
             return s is not None and r.consumed.get(p) != s.meta.seq
         if r.auto == "all_new":
-            return all(new(p) for p in self._trigger_ports(r))
+            ports = self._trigger_ports(r)
+            if not any(new(p) for p in ports):
+                return False  # nothing fresh: never re-run on values that are merely still present
+            got: list[tuple[str, dict]] = []
+            for p in ports:
+                slot = self.slots.get(r.data_in[p])
+                if slot is None:
+                    return False
+                # A stale input is acceptable only when its producer cannot deliver another value (a constant).
+                if not new(p) and r.id not in self._cyclic and not self._pure_constant(r.data_in[p][0]):
+                    return False
+                got.append((r.data_in[p][0], slot.lineage))
+            # Inputs of a diamond must derive from the same upstream run: an ancestor of one input (not its direct
+            # producer) may not appear in another input at a different version.
+            for i, (pi, li) in enumerate(got if r.id not in self._cyclic else ()):
+                for j, (_, lj) in enumerate(got):
+                    if i != j and any(k != pi and k in lj and lj[k] != v for k, v in li.items()):
+                        return False
+            return True
         required_ok = all(r.data_in[p] in self.slots for p in r.data_in if not r.cls.inputs[p].optional)
         return required_ok and any(new(p) for p in r.data_in)
 
@@ -651,7 +714,14 @@ class Run:
         if missing:
             r.stats.not_ready += 1
             self._stats_dirty.add(r.id)
+            if cause != "data":
+                self._blocked(r, cause, ev, missing)
             return None
+        lineage: dict = {}
+        for key in r.data_in.values():
+            s = self.slots.get(key)
+            if s is not None:
+                lineage.update(s.lineage)
         for port, key in r.data_in.items():
             s = self.slots.get(key)
             if s is None:
@@ -683,7 +753,135 @@ class Run:
             return None
         if self.options.trace:
             self.trace.append(("activate", r.id, cause, cseq))
-        return Activation(r.id, cause, ev, inputs, metas, t, domain, tick, cseq, self._act_order)
+        r.inflight += 1
+        r.armed = False  # the request it made is now being served
+        if not r.deferred:
+            self._open_req.discard(r.id)
+        return Activation(r.id, cause, ev, inputs, metas, t, domain, tick, cseq, self._act_order, lineage=lineage)
+
+    # ----- requests that cannot run yet -----
+    def _missing_inputs(self, r: _NodeRT) -> list[str]:
+        return [p for p, spec in r.cls.inputs.items()
+                if not spec.optional and (p not in r.data_in or r.data_in[p] not in self.slots)]
+
+    def _may_produce(self, nid: str, seen: set[str] | None = None) -> bool:
+        """Can this node still publish data: is it running or scheduled, a source still alive, a start it has not had, or
+        does something upstream of it still have a chance to drive it? Idle nodes that nothing will trigger cannot."""
+        seen = set() if seen is None else seen
+        if nid in seen:
+            return False
+        seen.add(nid)
+        r = self.rt[nid]
+        if r.disabled:
+            return False
+        if r.inflight or r.running or r.pending or r.streams:
+            return True
+        if r.cls.is_source():
+            return nid not in self._src_done
+        if r.auto == "once" and r.auto_on and not r.once_done:
+            return True
+        return any(self._may_produce(u, seen) for u in self.upstream.get(nid, ()))
+
+    def _blocked(self, r: _NodeRT, cause: str, ev: Event | None, missing: list[str]) -> None:
+        """A request to run (start or explicit event) found required inputs missing. Wait for them when an upstream
+        producer is scheduled; otherwise it is a dependency error."""
+        if any(self._may_produce(r.data_in[p][0]) for p in missing if p in r.data_in):
+            if r.deferred:
+                r.stats.dropped += 1  # one request waits at most; a newer one replaces it
+            r.deferred.clear()
+            r.deferred.append((cause, ev))
+            self._open_req.add(r.id)
+        else:
+            self._dep_errors.append((r, missing, cause))
+
+    def _pure_constant(self, nid: str) -> bool:
+        """A value that never changes by itself: nothing upstream, not a source, no state. It may be reused as a stale input."""
+        c = self.rt[nid].cls
+        return self._is_constant_root(nid) and not c.stateful and c.deterministic
+
+    def _settled_empty(self, r: _NodeRT, missing: list[str]) -> bool:
+        """Every missing input's producer has already run (or, for a source, finished) and simply did not publish that
+        port, for example the branch a Switch did not take. That is data that is not coming, not a broken dependency."""
+        for p in missing:
+            key = r.data_in.get(p)
+            if key is None:
+                return False
+            u = self.rt[key[0]]
+            if u.stats.state == NodeState.FAILED.value:
+                return False
+            if not (u.stats.executions or (u.cls.is_source() and u.id in self._src_done)):
+                return False
+        return True
+
+    def _upstream_broken(self, nid: str, seen: set[str] | None = None) -> bool:
+        """Is something upstream disabled or failed? That is already reported; it is not a fresh dependency error."""
+        seen = set() if seen is None else seen
+        for u in self.upstream.get(nid, ()):
+            if u in seen:
+                continue
+            seen.add(u)
+            ur = self.rt[u]
+            if ur.disabled or ur.stats.state == NodeState.FAILED.value or self._upstream_broken(u, seen):
+                return True
+        return False
+
+    def _dependency_failure(self, r: _NodeRT, missing: list[str], cause: str) -> list:
+        if self._upstream_broken(r.id) or self._settled_empty(r, missing):
+            r.armed = False
+            r.deferred.clear()
+            self._open_req.discard(r.id)
+            return []
+        what = {"exec": "an @exec request", "event": "an event", "start": "its start"}.get(cause, "automatic execution")
+        parts = []
+        for p in missing:
+            src = r.data_in.get(p)
+            parts.append(f"'{p}' (from {src[0]}.{src[1]})" if src else f"'{p}' (not connected)")
+        srcs = sorted({r.data_in[p][0] for p in missing if p in r.data_in})
+        msg = (f"cannot run '{r.id}' on {what}: missing required input{'s' if len(parts) > 1 else ''} "
+               f"{', '.join(parts)}; nothing is scheduled or running upstream to produce "
+               f"{'it' if len(parts) == 1 else 'them'}" + (f" (check {', '.join(srcs)})" if srcs else ""))
+        r.armed = False
+        r.deferred.clear()
+        self._open_req.discard(r.id)
+        return self._fail(r, None, DependencyError(msg))
+
+    def _sweep(self) -> tuple[list[Activation], list]:
+        """Settle requests that were waiting for inputs: run those whose inputs arrived, fail those whose producers
+        are gone. Returns new activations and @error deliveries."""
+        acts: list[Activation] = []
+        deliveries: list = []
+        errs, self._dep_errors = self._dep_errors, []
+        for r, missing, cause in errs:
+            if not r.disabled and not self._cancelled:
+                deliveries += self._dependency_failure(r, missing, cause)
+        for nid in sorted(self._open_req, key=lambda n: self.rt[n].order):
+            r = self.rt[nid]
+            if r.disabled or self._cancelled or (not r.armed and not r.deferred):
+                r.armed = False
+                r.deferred.clear()
+                self._open_req.discard(nid)
+                continue
+            missing = self._missing_inputs(r)
+            if not missing:
+                r.armed = False
+                while r.deferred:
+                    cause, ev = r.deferred.popleft()
+                    a = self._make_activation(r, cause, ev)
+                    if a:
+                        acts.append(a)
+                self._open_req.discard(nid)
+            elif not any(self._may_produce(r.data_in[p][0]) for p in missing if p in r.data_in):
+                cause = r.deferred[0][0] if r.deferred else "auto"
+                deliveries += self._dependency_failure(r, missing, cause)
+        return acts, deliveries
+
+    def _arm(self, r: _NodeRT) -> None:
+        """Global Run (or switching a node on) makes an autonomous request for a node that runs on upstream data: it
+        needs its inputs, and it must not wait for producers nothing will run."""
+        if r.auto_on and not r.disabled and r.auto in ("all_new", "any_new") and r.data_in and not r.stats.executions \
+                and not r.inflight and not r.consumed:
+            r.armed = True
+            self._open_req.add(r.id)
 
     def _check_outputs(self, r: _NodeRT, result: Any) -> dict[str, Any]:
         if result is None:
@@ -769,6 +967,9 @@ class Run:
         """Publish outputs (one step), then create the events. Data always precedes events."""
         t, domain, tick, cause = base
         dirty: list[str] = []
+        lineage = dict(act.lineage) if act is not None else {}
+        if r.id not in self._cyclic:
+            lineage[r.id] = act.order if act is not None else r.emit_count
         for port in r.cls.outputs:
             if port not in outputs:
                 continue
@@ -777,7 +978,7 @@ class Run:
             key = (r.id, port)
             consumers = self.data_out.get(key, [])
             waiting = {n for n, _ in consumers if not self.rt[n].disabled} if key in self.releasable else None
-            self.slots[key] = _Slot(value, Meta(seq, t, domain, tick, f"{r.id}.{port}", cause), waiting)
+            self.slots[key] = _Slot(value, Meta(seq, t, domain, tick, f"{r.id}.{port}", cause), waiting, lineage)
             if waiting is not None and not waiting:
                 del self.slots[key]
             if r.id in self.retain:
@@ -853,8 +1054,10 @@ class Run:
         st = r.stats
         if r.busy == "drop":
             st.dropped += 1
+            r.inflight -= 1
         elif r.busy == "latest":
             if r.pending:
+                r.inflight -= len(r.pending)
                 r.pending.clear()
                 st.dropped += 1
             r.pending.append(act)
@@ -903,6 +1106,7 @@ class Run:
             if not ok:  # failed or cancelled: the streams it opened never start
                 self._open_gates(act, False)
             r.running -= 1
+            r.inflight -= 1
             while r.pending and r.running < self._cap(r) and not self._cancelled:
                 self._start_rt(r, r.pending.popleft())
             r.stats.queue_depth = len(r.pending)
@@ -913,11 +1117,24 @@ class Run:
         finally:
             # Only now: stream emissions must not overtake this activation's own results.
             self._open_gates(act, ok and not self._cancelled)
+        await self._sweep_rt()
+
+    async def _sweep_rt(self) -> None:
+        """Settle waiting requests after a state change (realtime): run the ones whose inputs arrived, fail the ones
+        whose producers are gone, and start whatever that triggers."""
+        while not self._cancelled:
+            acts, deliveries = self._sweep()
+            acts += self._react_rt([], deliveries)
+            if not acts and not deliveries:
+                return
+            for a in acts:
+                await self._admit_rt(a)
 
     async def _deliver_external_rt(self, node_id: str, port: str, payload: Any) -> None:
         ev = self._external_event(node_id, port, payload)
         for a in self._react_rt([], [(node_id, port, ev)]):
             await self._admit_rt(a)
+        await self._sweep_rt()
 
     async def _source_emit_rt(self, r: _NodeRT, outputs: dict, events: dict, t, tick, domain) -> None:
         if self._cancelled:
@@ -931,6 +1148,7 @@ class Run:
         dirty, deliveries = self._commit(r, None, outputs, fired, (t, domain or r.id, tick, None), done=False)
         for a in self._react_rt(dirty, deliveries):
             await self._admit_rt(a)
+        await self._sweep_rt()
 
     async def _main_rt(self) -> None:
         self._start_sources()
@@ -943,6 +1161,9 @@ class Run:
                 a = self._make_activation(r, "start", None)
                 if a:
                     await self._admit_rt(a)
+            else:
+                self._arm(r)
+        await self._sweep_rt()
         while not self._cancelled:
             if not self._tasks and self.options.until != "cancelled":
                 return
@@ -974,6 +1195,7 @@ class Run:
             self._src_finished[r.id] = error
             self._wake.set()
             return
+        self._src_done.add(r.id)
         if error is not None:
             deliveries = self._fail(r, None, error)
         else:
@@ -981,6 +1203,7 @@ class Run:
             deliveries = self._make_events(r, "@done", None, self._now, r.id, None)
         for a in self._react_rt([], deliveries):
             await self._admit_rt(a)
+        await self._sweep_rt()
 
     # ===== streams (streaming nodes, realtime mode) =====
     def _open_stream(self, r: _NodeRT, fn: Callable, act: Activation) -> Stream:
@@ -996,6 +1219,7 @@ class Run:
                 gate.set_result(act.gate_state)
             else:
                 act.gates.append(gate)
+            r.streams += 1
             handle._attach(self._spawn(self._stream_task(r, fn, gate)), self._loop)
         if not self._on_loop(start):
             raise NodeError(f"run {self.id} has finished")
@@ -1008,6 +1232,13 @@ class Run:
         return await fut
 
     async def _stream_task(self, r: _NodeRT, fn: Callable, gate: asyncio.Future) -> None:
+        try:
+            await self._stream_body(r, fn, gate)
+        finally:
+            r.streams -= 1
+        await self._sweep_rt()
+
+    async def _stream_body(self, r: _NodeRT, fn: Callable, gate: asyncio.Future) -> None:
         if not await gate:
             return
         ctx = StreamContext(emit=lambda *a: self._source_emit_rt(r, *a), run_blocking=self._run_blocking,
@@ -1050,6 +1281,7 @@ class Run:
         if not acts:
             return []
         st = r.stats
+        rest: list[Activation] = []
         if r.busy == "drop":
             st.dropped += len(acts) - 1
             run = acts[:1]
@@ -1063,6 +1295,7 @@ class Run:
             run, rest = acts[:limit], acts[limit:]
             if rest:
                 self._carry[r.id] = rest  # backpressure: deferred to the next delta cycle, snapshot kept
+        r.inflight -= len(acts) - len(run) - len(rest)  # dropped by the busy policy
         st.queue_depth = max(0, len(run) - 1)
         st.queue_max = max(st.queue_max, st.queue_depth)
         return run
@@ -1115,6 +1348,10 @@ class Run:
                     a = self._make_activation(self.rt[nid], "data", None)
                     if a:
                         new.setdefault(nid, []).append(a)
+            swept, failures = self._sweep()  # requests waiting for inputs: run, or fail with a dependency error
+            for a in swept:
+                new.setdefault(a.node, []).append(a)
+            self._det_events.extend(failures)
             batches = []
             for nid in sorted(set(new) | set(self._carry), key=lambda n: self.rt[n].order):
                 acts = self._carry.pop(nid, []) + new.get(nid, [])
@@ -1123,6 +1360,8 @@ class Run:
                     batches.append((self.rt[nid], run))
             new = {}
             if not batches and not publish:
+                if self._det_events or self._det_dirty:
+                    continue
                 return
             results = await asyncio.gather(*(self._run_node_det(r, acts) for r, acts in batches))
             if self._cancelled:
@@ -1139,6 +1378,7 @@ class Run:
                     self._det_absorb(*self._publish_held(r, payload))
                     continue
                 a, ok, exc = payload
+                r.inflight -= 1
                 if exc is not None:
                     self._det_absorb([], self._fail(r, a, exc))
                 else:
@@ -1155,6 +1395,8 @@ class Run:
                 a = self._make_activation(r, "start", None)
                 if a:
                     start.append(a)
+            else:
+                self._arm(r)
         await self._settle(start)
         self._start_sources()
         while not self._cancelled:
@@ -1176,6 +1418,7 @@ class Run:
                     else:
                         self._set_state(r, NodeState.COMPLETED)
                         self._det_absorb([], self._make_events(r, "@done", None, self._now, r.id, None))
+                    self._src_done.add(nid)
                     self._src_tasks.pop(nid, None)
                 self._src_finished.clear()
                 await self._settle()
