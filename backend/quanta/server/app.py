@@ -85,6 +85,11 @@ class ParameterRequest(BaseModel):
 
 
 class _Hub:
+class AutoRunRequest(BaseModel):
+    node: str
+    enabled: bool
+
+
     """Fans engine events out to WebSocket clients through bounded per-client queues."""
 
     def __init__(self, maxsize: int = 2000) -> None:
@@ -572,3 +577,13 @@ def create_app(quanta: Quanta, workflows_dir: Path, static_dir: Path | None = No
             return FileResponse(Path(static_dir) / "index.html")
 
     return app
+    @app.post("/api/runs/{run_id}/auto_run")
+    def set_auto_run(run_id: str, body: AutoRunRequest):
+        try:
+            get_rec(run_id).run.set_auto_run(body.node, body.enabled)
+        except KeyError as exc:
+            raise HTTPException(400, str(exc)) from None
+        except RunFinished as exc:
+            raise HTTPException(409, str(exc)) from None
+        return {"ok": True}
+

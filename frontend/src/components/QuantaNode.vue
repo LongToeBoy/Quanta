@@ -105,6 +105,22 @@ const prog = computed(() => runtime.progress[key.value])
 const title = computed(() => inst.value.title || subDef.value?.name || def.value?.display_name || inst.value.type)
 const missing = computed(() => isSub.value ? !subDef.value : !def.value)
 const timingSet = computed(() => Object.keys(inst.value.timing ?? {}).length > 0)
+const autoOn = computed(() => runtime.active() && key.value in runtime.autoRun ? runtime.autoRun[key.value] : inst.value.auto_run !== false)
+const autoTitle = computed(() => `Automatic execution: ${autoOn.value ? 'on' : 'off'} (does not disable the node; @exec and @publish still work)`)
+
+function toggleAuto() {
+  const next = !autoOn.value
+  workflow.setAutoRun(props.id, next)
+  if (runtime.active()) void runtime.setAutoRun(key.value, next)
+}
+
+const displayEl = ref<HTMLElement | null>(null)
+const overflowing = ref(false)
+function measure() {
+  const el = displayEl.value
+  overflowing.value = !!el && (el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth)
+}
+watch(display, async () => { await nextTick(); measure() })
 
 async function toggleTiming() {
   showTiming.value = !showTiming.value
@@ -130,6 +146,10 @@ function displayText(d: { kind: string; data: any }) {
       <span v-else-if="issues.length" class="qn-issue warn" :title="issues.map((i) => i.message).join('\n')">{{ issues.length }}</span>
       <span v-if="isSub" class="qn-badge" title="Subgraph: double-click to open">sub</span>
       <span v-if="state" class="qn-state" :title="runtime.states[key]?.reason || runtime.states[key]?.error || state">{{ state }}</span>
+      <button v-if="!structural && !missing" class="qn-auto nodrag" :class="{ on: autoOn }" :title="autoTitle" :aria-pressed="autoOn"
+        aria-label="Automatic execution" @click.stop="toggleAuto" @dblclick.stop>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8" /><path d="M6.6 6.6a7.5 7.5 0 1 0 10.8 0" /></svg>
+      </button>
     </div>
     <div v-if="missing && isSub" class="qn-missing">Missing subgraph definition<br /><span class="mono">{{ inst.subgraph }}</span></div>
     <div v-else-if="missing" class="qn-missing">Missing node type<br /><span class="mono">{{ inst.type }}</span></div>
@@ -170,7 +190,7 @@ function displayText(d: { kind: string; data: any }) {
       <VizView :display="display!" compact />
       <button class="qn-enlarge nodrag" title="Enlarge" @click.stop="enlarged = true">+</button>
     </div>
-    <pre v-else-if="display" class="qn-display mono">{{ displayText(display) }}</pre>
+    <pre v-else-if="display" ref="displayEl" class="qn-display mono nodrag" :class="{ nowheel: overflowing }" @pointerenter="measure">{{ displayText(display) }}</pre>
     <Teleport to="body">
       <div v-if="enlarged && display" class="qn-modal" @click.self="enlarged = false">
         <div class="qn-modal-box">
@@ -232,7 +252,19 @@ function displayText(d: { kind: string; data: any }) {
 .h-event.vue-flow__handle-right, .h-control.vue-flow__handle-right { transform: translate(50%, -50%) rotate(45deg); }
 .h-event { background: var(--event); }
 .h-control { background: var(--control); }
-.qn-display { margin: 4px 8px; padding: 4px 6px; background: var(--bg); border-radius: 4px; max-height: 120px; overflow: auto; white-space: pre-wrap; }
+.qn-display {
+  margin: 4px 8px; padding: 4px 6px; background: var(--bg); border-radius: 4px; max-height: 120px; overflow: auto; white-space: pre-wrap;
+  user-select: text; cursor: text; overscroll-behavior: contain;
+}
+.qn-auto {
+  flex: none; display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; margin-right: -3px;
+  border: none; border-radius: 50%; background: #0003; color: #8a8f98; cursor: pointer;
+}
+.qn-auto:hover { background: #0005; color: #b0b5bd; }
+.qn-auto svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; }
+.qn-auto.on { color: #3ddc84; background: radial-gradient(circle, #3ddc8433 0%, #3ddc8414 60%, transparent 72%); }
+.qn-auto.on svg { filter: drop-shadow(0 0 3px #3ddc84aa); }
+.qn-auto.on:hover { color: #5be69a; }
 .qn.wide { min-width: 260px; max-width: 360px; width: 300px; }
 .qn-viz { position: relative; margin: 4px 8px; }
 .qn-enlarge { position: absolute; top: -2px; right: -4px; padding: 0 5px; font-size: 11px; border: none; background: transparent; color: var(--muted); }

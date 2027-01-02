@@ -37,6 +37,11 @@ function specToDef(p: PortSpec): PortDef {
 
 function emptyPorts(): Ports { return { inputs: [], outputs: [], event_inputs: [], event_outputs: [] } }
 
+/** Files older than the auto-run switch leave it unset, which means on; the editor always holds and saves a boolean. */
+function withAutoRun(n: NodeInstance): NodeInstance {
+  return typeof n.auto_run === 'boolean' ? n : { ...n, auto_run: true }
+}
+
 /** Interface ports of `iface` split by category, with directions swapped when `flip` (group nodes). */
 function portsFromInterface(iface: PortSpec[], flip = false): Ports {
   const out = emptyPorts()
@@ -286,7 +291,11 @@ export const useWorkflow = defineStore('workflow', () => {
   function addNode(type: string, position: { x: number; y: number }): string {
     const def = catalog.byId.get(type)
     const base = type.split('.').pop() || 'node'
-    const inst: NodeInstance = { id: uniqueId(base), type, version: def?.version, position, parameters: {} }
+    return { id: uniqueId(base), type, version: catalog.byId.get(type)?.version, position, parameters: {}, auto_run: false }
+  }
+
+  function addNode(type: string, position: { x: number; y: number }): string {
+    const inst = newInstance(type, position)
     nodes.value = [...nodes.value, toFlowNode(inst)]
     selected.value = inst.id
     return inst.id
@@ -356,6 +365,11 @@ export const useWorkflow = defineStore('workflow', () => {
     const sel = <T>(x: T) => ({ ...x, selected: true })
     nodes.value = [...p.groups.map(toGroupNode), ...nodes.value, ...p.nodes.map((n) => sel(toFlowNode(n)))]
     edges.value = [...edges.value, ...p.connections.map((c) => sel(toFlowEdge(c)))]
+  function setAutoRun(id: string, enabled: boolean) {
+    const inst = instance(id)
+    if (inst) inst.auto_run = enabled
+  }
+
     return p.nodes.map((n) => n.id)
   }
   function removeItems(nodeIds: string[], edgeIds: string[], groupFlowIds: string[] = []) {

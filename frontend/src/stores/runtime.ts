@@ -21,6 +21,8 @@ export const useRuntime = defineStore('runtime', () => {
   const stats = reactive<Record<string, NodeStats>>({})
   const displays = reactive<Record<string, { kind: string; data: any }>>({})
   const progress = reactive<Record<string, { fraction: number | null; message?: string }>>({})
+  /** Automatic-execution switches changed during the run (absent: as in the workflow the run started with). */
+  const autoRun = reactive<Record<string, boolean>>({})
   const published = reactive<Record<string, { seq: number; time: number | null; tick: number | null; domain: string | null; at: number }>>({})
   const logs = ref<LogLine[]>([])
   let buffered: any[] = []
@@ -35,7 +37,7 @@ export const useRuntime = defineStore('runtime', () => {
     if (status.value === 'running' || status.value === 'starting') return
     status.value = 'idle'
     runId.value = null
-    for (const o of [states, stats, displays, progress, published]) for (const k of Object.keys(o)) delete (o as any)[k]
+    for (const o of [states, stats, displays, progress, published, autoRun]) for (const k of Object.keys(o)) delete (o as any)[k]
     activations.value = 0
     duration.value = null
     reason.value = null
@@ -64,6 +66,9 @@ export const useRuntime = defineStore('runtime', () => {
         break
       case 'node_publish':
         published[e.node] = { seq: e.seq, time: e.time, tick: e.tick, domain: e.domain, at: Date.now() }
+        break
+      case 'node_auto':
+        autoRun[e.node] = !!e.auto_run
         break
       case 'node_log':
         log(e.level ?? 'info', e.message, e.node)
@@ -138,8 +143,19 @@ export const useRuntime = defineStore('runtime', () => {
     try { await api.setParameter(runId.value, node, name, value) } catch (e: any) { log('error', e.message, node) }
   }
 
+  async function setAutoRun(node: string, enabled: boolean) {
+    if (!runId.value || !active()) return
+    const before = autoRun[node]
+    autoRun[node] = enabled
+    try { await api.setAutoRun(runId.value, node, enabled) } catch (e: any) {
+      if (before === undefined) delete autoRun[node]
+      else autoRun[node] = before
+      log('error', e.message, node)
+    }
+  }
+
   return { onExtensionEvent,
-    connected, runId, status, mode, reason, activations, duration, states, stats, displays, progress, published, logs,
-    start, run, cancel, sendEvent, setParameter, active, log, reset,
+    connected, runId, status, mode, reason, activations, duration, states, stats, displays, progress, published, autoRun, logs,
+    start, run, cancel, sendEvent, setParameter, setAutoRun, active, log, reset,
   }
 })

@@ -19,7 +19,7 @@ Use the arrow keys to move through the menus, Enter or Space to choose, and Esca
 
 ## Copy and paste
 
-Select nodes and press Ctrl+C (Cmd+C on macOS), Ctrl+X to cut, and Ctrl+V to paste, or use the **Edit** menu. A copy includes the selected nodes with their parameters, ports, titles and disabled state, and only the connections whose two ends are both selected. Groups whose members are all selected come along; selecting a group's frame copies its members. Group Input and Group Output are not copied.
+Select nodes and press Ctrl+C (Cmd+C on macOS), Ctrl+X to cut, and Ctrl+V to paste, or use the **Edit** menu. A copy includes the selected nodes with their parameters, ports, titles, disabled state and automatic-execution switch, and only the connections whose two ends are both selected. Groups whose members are all selected come along; selecting a group's frame copies its members. Group Input and Group Output are not copied.
 
 The pasted nodes keep their relative positions, get new ids, and become the selection. In the same graph, each paste lands one step further from the original; after a cut, the first paste goes back to the original place. In another workflow or subgraph, the first paste is centered in the view. A copied subgraph node brings its definition: an identical definition already in the workflow is reused, and a different one with the same id is added under a new id. The clipboard also works across browser tabs. There is no undo; delete pasted nodes to remove them.
 
@@ -40,6 +40,7 @@ Click **Run**. By default the engine chooses an execution mode from the workflow
 
 The inspector shows node state, execution count, durations, available previews, latched input metadata and counters such as drops or clock-domain crossings. Use these to tell whether a node is waiting, missing data, or receiving triggers faster than it can process them.
 
+- The power switch in the upper-right corner of each node header turns its automatic execution on (green) or off (grey). Off stops data- and start-driven runs only: the node is not disabled, still receives data, and `@exec`, `@publish` and event inputs still work. Nodes you add from the palette start with the switch off; pasted nodes keep the copied setting; nodes in workflows saved before the switch existed are on. During a run a click changes the switch at once, and turning it on runs the node if it has unconsumed data; the change is also kept in the workflow.
 ## Live displays, controls and the dashboard
 
 Visualization nodes (Visualization category) draw on the node while the workflow runs: plots,

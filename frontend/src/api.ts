@@ -70,6 +70,8 @@ export const api = {
 
 export function connectEvents(onEvent: (e: any) => void, onStatus: (connected: boolean) => void): () => void {
   let ws: WebSocket | null = null
+  setAutoRun: (id: string, node: string, enabled: boolean) =>
+    req<{ ok: boolean }>('POST', `/api/runs/${id}/auto_run`, { node, enabled }),
   let stopped = false
   let retry = 500
   const open = () => {

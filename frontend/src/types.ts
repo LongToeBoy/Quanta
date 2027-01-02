@@ -33,7 +33,7 @@ export interface Issue {
 export interface Report { ok: boolean; issues: Issue[]; port_types?: Record<string, Record<string, string>> }
 export interface NodeInstance {
   id: string; type: string; version?: string | null; title?: string | null; position: { x: number; y: number }
-  parameters: Record<string, unknown>; disabled?: boolean; timing?: Record<string, unknown>
+  parameters: Record<string, unknown>; disabled?: boolean; auto_run?: boolean | null; timing?: Record<string, unknown>
   interface?: PortSpec[] | null; subgraph?: string | null; [k: string]: unknown
 }
 export interface ConnectionDoc { id?: string | null; source: { node: string; port: string }; target: { node: string; port: string }; [k: string]: unknown }

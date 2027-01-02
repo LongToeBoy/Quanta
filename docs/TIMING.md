@@ -41,6 +41,13 @@ class with `auto = ...`. A workflow instance can override it in `timing.auto`.
 * `once` (default when the node has no data inputs): activate once at run start.
 * `never` (default when the node declares event inputs): activate only on events.
 
+**Automatic-execution switch.** Each node instance has `auto_run` (workflow field; missing or
+`null` means on). When off, the node is not activated by the automatic policy (new data, or the
+`once` start at run start); it still receives and keeps data, and events on `@exec`, `@publish`
+and declared event inputs still activate it. It is independent of `disabled` and can be changed
+during a run (`Run.set_auto_run`, `POST /api/runs/{id}/auto_run`, event `node_auto`). Turning it on
+applies the normal policy to data not yet consumed; consumed data does not run again.
+
 **Input latching.** The data inputs are snapshotted when the activation is *created*, not when
 it starts running. The snapshot holds references to values, not copies. When an event activates
 a node whose required inputs have no value yet, the activation is skipped and counted as

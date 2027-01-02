@@ -204,6 +204,10 @@ class _NodeRT:
     def __init__(self, nid: str, cls: type[Node], inst: Node, cfg, order: int) -> None:
         self.id, self.cls, self.inst, self.cfg, self.order = nid, cls, inst, cfg, order
         self.disabled = cfg.disabled
+        # Automatic scheduling switch (None in old files = on, so they keep running as before). Off: the node still
+        # receives and retains data and answers @exec / @publish / event inputs; only data- and start-driven runs stop.
+        self.auto_on = cfg.auto_run is not False
+        self.once_done = False
         t = cfg.timing or {}
         self.data_in: dict[str, tuple[str, str]] = {}
         self.exec_connected = False
@@ -358,6 +362,7 @@ class Run:
         # deterministic mode
         self._det_events: list[tuple] = []
         self._det_dirty: set[str] = set()
+        self._det_start: list[Activation] = []  # start activations of nodes switched on mid-run (deterministic mode)
         self._carry: dict[str, list[Activation]] = {}
         self._proposals: dict[str, tuple] = {}
         self._src_finished: dict[str, BaseException | None] = {}
@@ -503,6 +508,43 @@ class Run:
     def set_parameter(self, node_id: str, name: str, value: Any) -> None:
         self.rt[node_id].inst.set_parameter(name, value)
 
+    def set_auto_run(self, node_id: str, enabled: bool) -> None:
+        """Switch a node's automatic scheduling on or off during the run. Thread-safe. Turning it on runs the node once if
+        its automatic policy says it is ready (unconsumed data, or a start it has not had); nothing runs twice, because
+        readiness is judged on the data already consumed."""
+        if node_id not in self.rt:
+            raise KeyError(f"unknown node '{node_id}'")
+        if not self._on_loop(self._set_auto_run, node_id, bool(enabled)):
+            raise RunFinished(f"run {self.id} has finished")
+
+    def _set_auto_run(self, node_id: str, enabled: bool) -> None:
+        r = self.rt[node_id]
+        if r.auto_on == enabled or self._cancelled:
+            return
+        r.auto_on = enabled
+        self._emit({"type": "node_auto", "node": node_id, "auto_run": enabled})
+        if not enabled or r.disabled:
+            return
+        if self.mode == "deterministic" or self._loop is None:
+            if r.auto == "once" and not r.once_done:
+                r.once_done = True
+                a = self._make_activation(r, "start", None)
+                if a:
+                    self._det_start.append(a)
+            else:
+                self._det_dirty.add(node_id)
+            if self._wake is not None:
+                self._wake.set()
+            return
+        if r.auto == "once" and not r.once_done:
+            r.once_done = True
+            a = self._make_activation(r, "start", None)
+            acts = [a] if a else []
+        else:
+            acts = self._react_rt([node_id], [])
+        for a in acts:
+            self._spawn(self._admit_rt(a))
+
     def send_event(self, node_id: str, port: str = "@exec", payload: Any = None) -> None:
         """Deliver an event from outside the run (UI button, API call). Thread-safe."""
         r = self.rt.get(node_id)
@@ -588,7 +630,7 @@ class Run:
 
     def _ready(self, r: _NodeRT) -> bool:
         """Data-driven readiness under the automatic policy."""
-        if r.disabled or r.auto not in ("all_new", "any_new"):
+        if r.disabled or not r.auto_on or r.auto not in ("all_new", "any_new"):
             return False
         def new(p: str) -> bool:
             s = self.slots.get(r.data_in[p])
@@ -896,7 +938,8 @@ class Run:
         for nid, port, payload in ext:
             self._spawn(self._deliver_external_rt(nid, port, payload))
         for r in self.rt.values():
-            if r.auto == "once" and not r.disabled:
+            if r.auto == "once" and not r.disabled and r.auto_on and not r.once_done:
+                r.once_done = True
                 a = self._make_activation(r, "start", None)
                 if a:
                     await self._admit_rt(a)
@@ -1107,13 +1150,18 @@ class Run:
     async def _main_det(self) -> None:
         start = []
         for r in self.rt.values():
-            if r.auto == "once" and not r.disabled:
+            if r.auto == "once" and not r.disabled and r.auto_on and not r.once_done:
+                r.once_done = True
                 a = self._make_activation(r, "start", None)
                 if a:
                     start.append(a)
         await self._settle(start)
         self._start_sources()
         while not self._cancelled:
+            if self._det_start or self._det_dirty:  # a node switched on during the run (set_auto_run)
+                begin, self._det_start = self._det_start, []
+                await self._settle(begin)
+                continue
             live = [n for n, t in self._src_tasks.items()
                     if n not in self._src_finished and not t.done() and not self.rt[n].waiting]
             if not self._external and any(n not in self._proposals for n in live):

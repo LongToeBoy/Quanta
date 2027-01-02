@@ -2,6 +2,10 @@
 
 ## v0.1.0-alpha (unreleased)
 
+- Editor: releasing a port drag on empty canvas opens a searchable menu of compatible nodes (from `POST /api/compatible-nodes`); the chosen node is created there and connected. Dragging from a connected data input moves that connection: drop on another input to rewire it, on empty canvas to remove it, Escape to keep it. Frontend logic tests run with `npm --prefix frontend test`.
+- Per-node automatic execution switch (power icon in the node header, saved as `auto_run`). New nodes start with it off; older workflows without the field run as before. It can be changed during a run (`POST /api/runs/{id}/auto_run`, `node_auto` event). Off does not disable the node: `@exec`, `@publish` and event inputs still work.
+- Text displays on nodes can be selected with the mouse, and the mouse wheel scrolls long text instead of zooming the canvas.
+- Extensions dialog: **Install missing dependencies** installs the Python packages an installed extension declares in its manifest (after confirmation, as a background job via `POST /api/extensions/{id}/install-deps`), then loads it or reports that a restart is needed. Failures from a missing `uv`, no network or conflicting requirements are explained in plain language, with the raw log under Details.
 - Visual workflow editor with typed data ports, event connections, validation, parameter editing, and workflow save/load.
 - Finite and continuous runs, synchronous and asynchronous nodes, explicit execution and publication controls, completion events, and independent clocks.
 - Headless CLI and live node states, statistics, previews and logs in the editor.
